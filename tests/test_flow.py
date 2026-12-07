@@ -95,3 +95,17 @@ def test_ingest_cli_runs(tmp_path, monkeypatch):
     # search subcommand through the CLI as well
     cli.main(["search", "synthetic summary", "--config", str(cfg_path),
               "--book", "tiny", "--k", "3"])
+
+def test_flow_tiny_pdf_completes(tmp_path):
+    # 1-page PDF with no usable text: whole pipeline must not crash
+    # (a zero-page PDF cannot exist — pymupdf refuses to save one)
+    import pymupdf
+    tiny = tmp_path / "tiny2.pdf"
+    doc = pymupdf.open()
+    doc.new_page()
+    doc.save(tiny)
+    doc.close()
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    run_ingest(tiny, cfg, data_dir, client=FakeClient(), embedder=FakeEmbedder())
+    assert (data_dir / "tiny2" / "stages" / "done.json").exists()

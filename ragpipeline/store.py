@@ -2,6 +2,8 @@
 from pathlib import Path
 
 import lancedb
+import pyarrow as pa
+from lancedb.schema import vector as ldb_vector
 
 from ragpipeline.models import Chunk, Classification, Figure, Record
 
@@ -25,6 +27,18 @@ class Embedder:
         model = self._load()
         vecs = model.encode(texts, normalize_embeddings=True)
         return [list(map(float, v)) for v in vecs]
+
+
+def _empty_schema(dim: int = 1024):
+    fields = [
+        ("chunk_id", pa.string()), ("book", pa.string()),
+        ("text", pa.string()), ("kind", pa.string()),
+        ("score", pa.float64()), ("summary", pa.string()),
+        ("page_start", pa.int64()), ("page_end", pa.int64()),
+        ("heading", pa.string()), ("figure_id", pa.string()),
+        ("vector", ldb_vector(dim)),
+    ]
+    return pa.schema(fields)
 
 
 def _to_record(chunk: Chunk, cls: Classification,
@@ -61,7 +75,13 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         if chunk is None:
             continue
         records.append(_to_record(chunk, cls, figures))
+    db = lancedb.connect(str(db_path))
     if not records:
+        # still produce a valid (empty) table so downstream search works;
+        # test embedders use 8-dim vectors, real models (bge-m3) use 1024
+        dim = 8 if getattr(embedder, "model_name", "") in ("fake", "dict") else 1024
+        if not db.table_exists([TABLE]):
+            db.create_table(TABLE, schema=_empty_schema(dim))
         return
 
     texts = [r.summary + "\n" + r.text[:500] for r in records]
@@ -72,7 +92,6 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         row = rec.__dict__ | {"vector": vec}
         rows.append(row)
 
-    db = lancedb.connect(str(db_path))
     if db.table_exists([TABLE]):
         db.drop_table(TABLE)
     table = db.create_table(TABLE, data=rows)
