@@ -202,14 +202,20 @@ def main(argv=None):
         logger.error("guardrail: %s", e)
         print(f"error: {e}", file=sys.stderr)
         sys.exit(2)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, RuntimeError) as e:
+        # fetch/store failures: logged, clean message, no traceback
         logger.error("%s", e)
         print(f"error: {e}", file=sys.stderr)
-        sys.exit(2)
+        sys.exit(1)
     except KeyboardInterrupt:
         logger.warning("interrupted by user")
         print("interrupted", file=sys.stderr)
         sys.exit(130)
+    except Exception as e:
+        # last resort: log full traceback for diagnosis, clean message out
+        logger.exception("unexpected error: %s", e)
+        print(f"unexpected error (see run.log): {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

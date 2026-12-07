@@ -13,4 +13,6 @@ data/
 ingest-run.log
 
 # misc
-nul
+nulsample-notes.md
+ragpipeline.log
+data/
