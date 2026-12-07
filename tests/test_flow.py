@@ -215,3 +215,40 @@ def test_cli_ingest_url_guardrail_rejects_bad_url(tmp_path, capsys):
     assert ei.value.code != 0
     err = capsys.readouterr().err
     assert "unsupported url scheme" in err.lower() or "guardrail" in err.lower()
+
+
+def test_run_source_resume_with_meta_checkpoint(tmp_path):
+    # regression: chunks.json stores _meta per chunk; resuming must not
+    # pass _meta into Chunk.__init__
+    import json as _json
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    slug = "resume-src"
+    root = data_dir / slug / "silver" / "stages"
+    root.mkdir(parents=True)
+    chunk = {"chunk_id": f"{slug}-c00000", "book": slug,
+             "text": "resume path chunk text long enough to be valid",
+             "page_start": 1, "page_end": 1, "heading": "",
+             "_meta": {"source": slug, "source_url": None,
+                       "collected_at": "2026-12-07"}}
+    (root / "chunks.json").write_text(_json.dumps([chunk]),
+                                      encoding="utf-8")
+    cls = {"chunk_id": f"{slug}-c00000", "kind": "concept", "score": 0.5,
+           "summary": "resumed summary"}
+    (root / "classifications.json").write_text(_json.dumps([cls]),
+                                               encoding="utf-8")
+
+    run_source([Document(doc_id="d", source=slug, title="t",
+                         text="irrelevant, checkpointed — this text is "
+                              "long enough to pass the guardrail minimum",
+                         collected_at="2026-12-07")],
+               cfg, data_dir, slug,
+               client=FakeClient(), embedder=FakeEmbedder())
+
+    hits = search(data_dir / slug / "gold" / "store.lance", FakeEmbedder(),
+                  "resumed summary", k=3)
+    assert len(hits) == 1
+    assert hits[0].source == slug

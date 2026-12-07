@@ -207,8 +207,11 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             cached = load_stage(root, "chunks")
             if cached is not None:
                 logger.info("[chunks] checkpoint found, skipping")
-                return ([Chunk(**c) for c in cached],
-                        {c["chunk_id"]: c.get("_meta") for c in cached})
+                # _meta is bookkeeping stored alongside chunks; strip it
+                # before reconstructing Chunk objects
+                meta_by_chunk = {c["chunk_id"]: c.pop("_meta", None)
+                                 for c in cached}
+                return ([Chunk(**c) for c in cached], meta_by_chunk)
             # chunk each document separately so every chunk maps to its
             # source document exactly; renumber chunk_ids globally
             chunks = []
