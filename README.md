@@ -88,6 +88,20 @@ Note: `www.reddit.com` blocks anonymous JSON from some networks; the
 fetcher automatically falls back to the PullPush archive (posts only,
 no comment trees).
 
+### Using retrieved content safely
+
+`search_hybrid` / `format_context` (in `ragpipeline.store`) wrap hits in
+delimited context for feeding a consumer model. Chunks come from the web
+and other books — they may contain prompt-injection text. The wrapper
+header tells the model to treat the content as data, not instructions:
+keep it in the user turn, delimited, never paste it into a system prompt
+unmodified.
+
+```python
+from ragpipeline.store import format_context
+prompt = format_context(hits)  # delimiter header + [i] (source | kind score | pA-B) blocks
+```
+
 ## End-to-end test commands
 
 ```bash
