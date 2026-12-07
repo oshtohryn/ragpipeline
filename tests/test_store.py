@@ -61,3 +61,39 @@ def test_figure_id_linked_from_figures(tmp_path):
     store_records(chunks, cls, FakeEmbedder(), db, figures=[fig])
     hits = search(db, FakeEmbedder(), "figure explanation", k=1)
     assert hits[0].figure_id == "b-fig0001-9"
+
+class DictEmbedder:
+    """Embedder with hand-set vectors for distance-ordering tests."""
+
+    model_name = "dict"
+
+    def __init__(self, vectors):
+        self.vectors = vectors  # text-prefix -> 8-dim vector
+
+    def embed(self, texts):
+        out = []
+        for t in texts:
+            for key, vec in self.vectors.items():
+                if t.startswith(key):
+                    out.append(vec)
+                    break
+            else:
+                raise KeyError(t)
+        return out
+
+
+def test_search_orders_by_vector_similarity_not_classification_score(tmp_path):
+    db = tmp_path / "store.lance"
+    # chunk 0 is semantically CLOSE to the query but has a LOW class score;
+    # chunk 1 is FAR but has a HIGH class score
+    chunks = [_chunk(0, "aaa"), _chunk(1, "bbb")]
+    cls = [_cls(0, "concept", 0.2, "low score close text"),
+           _cls(1, "concept", 0.9, "high score far text")]
+    emb = DictEmbedder({
+        "low score close text": [1.0, 0, 0, 0, 0, 0, 0, 0],
+        "high score far text": [0, 0, 0, 0, 0, 0, 0, 1.0],
+        "query": [0.9, 0.1, 0, 0, 0, 0, 0, 0],
+    })
+    store_records(chunks, cls, emb, db)
+    hits = search(db, emb, "query", k=2)
+    assert hits[0].summary == "low score close text"

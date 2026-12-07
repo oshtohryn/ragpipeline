@@ -89,10 +89,11 @@ def search(db_path: Path, embedder, query: str, k: int = 8) -> list[Record]:
         return []
     table = db.open_table(TABLE)
     vec = embedder.embed([query])[0]
+    # keep LanceDB's vector-similarity order; classification score is
+    # metadata about the chunk, not a measure of relevance to the query
     results = table.search(vec).limit(k).to_list()
     out = []
     for r in results:
         r.pop("vector", None)
         out.append(Record(**{f: r.get(f) for f in Record.__dataclass_fields__}))
-    out.sort(key=lambda r: r.score or 0.0, reverse=True)
     return out
