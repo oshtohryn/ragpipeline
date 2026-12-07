@@ -82,7 +82,17 @@ Web/text sources land in `data/<source-slug>/` (e.g.
 
 # across every store under data/ (books + web + reddit, merged)
 .venv/Scripts/python -m ragpipeline search "your query" --all
+
+# hybrid (vector + full-text) search on one store, with filters,
+# printed as delimited context for a consumer model
+.venv/Scripts/python -m ragpipeline search "your query" --book <slug> \
+    --hybrid --kind concept --format-context
 ```
+
+`--kind`/`--source` filter results (repeatable); `--hybrid` can be made
+the default with `search_hybrid: true` in `config.yaml`. `--hybrid`
+applies to single-store search only — `--all` stays distance-ranked
+vector search because fusion scores aren't comparable across stores.
 
 Note: `www.reddit.com` blocks anonymous JSON from some networks; the
 fetcher automatically falls back to the PullPush archive (posts only,

@@ -24,6 +24,27 @@ data_dir: ./data
     assert str(cfg.data_dir).endswith("data")
 
 
+def test_search_hybrid_default_false(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+""")
+    assert load_config(p).search_hybrid is False
+
+
+def test_search_hybrid_key_read(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+search_hybrid: true
+""")
+    assert load_config(p).search_hybrid is True
+
+
 def test_load_config_missing_key_raises(tmp_path):
     p = _write(tmp_path, """
 llm_url: http://127.0.0.1:9931/v1

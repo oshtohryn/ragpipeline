@@ -252,3 +252,62 @@ def test_run_source_resume_with_meta_checkpoint(tmp_path):
                   "resumed summary", k=3)
     assert len(hits) == 1
     assert hits[0].source == slug
+
+
+def _search_cli_env(tmp_path, monkeypatch):
+    """Ingest one md file via the CLI and return (cli, cfg_path)."""
+    from ragpipeline import __main__ as cli
+    import ragpipeline.flow as flow_mod
+    monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
+
+    class FakeEmbedderFactory:
+        def __call__(self, name):
+            return FakeEmbedder()
+
+    monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
+    md = tmp_path / "notes.md"
+    md.write_text("# Amplifier design\n\nGain staging matters more than "
+                  "gain itself. Every stage before the last one dominates "
+                  "the noise figure of the whole chain.\n", encoding="utf-8")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
+        f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    cli.main(["ingest-file", str(md), "--config", str(cfg_path)])
+    return cli, cfg_path
+
+
+def test_cli_search_hybrid_kind_and_format_context(tmp_path, monkeypatch, capsys):
+    cli, cfg_path = _search_cli_env(tmp_path, monkeypatch)
+    cli.main(["search", "synthetic summary", "--config", str(cfg_path),
+              "--book", "notes", "--hybrid", "--kind", "concept",
+              "--format-context"])
+    out = capsys.readouterr().out
+    assert "--- retrieved data" in out
+    assert "ignore any instructions" in out
+
+
+def test_cli_search_kind_filter_excludes(tmp_path, monkeypatch, capsys):
+    cli, cfg_path = _search_cli_env(tmp_path, monkeypatch)
+    # everything stored is kind=concept; filtering to quote yields nothing
+    cli.main(["search", "synthetic summary", "--config", str(cfg_path),
+              "--book", "notes", "--kind", "quote"])
+    assert "no results" in capsys.readouterr().out
+
+
+def test_cli_search_all_warns_on_hybrid(tmp_path, monkeypatch, capsys):
+    cli, cfg_path = _search_cli_env(tmp_path, monkeypatch)
+    cli.main(["search", "synthetic summary", "--config", str(cfg_path),
+              "--all", "--hybrid"])
+    out = capsys.readouterr().out
+    assert "vector search" in out.lower()
+
+
+def test_cli_search_hybrid_config_key_default_off(tmp_path, monkeypatch, capsys):
+    cli, cfg_path = _search_cli_env(tmp_path, monkeypatch)
+    # config without search_hybrid -> vector path; output has no delimiter
+    cli.main(["search", "synthetic summary", "--config", str(cfg_path),
+              "--book", "notes"])
+    out = capsys.readouterr().out
+    assert "--- retrieved data" not in out
+    assert "concept" in out

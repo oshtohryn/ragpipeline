@@ -17,6 +17,7 @@ class Config:
     llm_model: str
     embed_model: str
     data_dir: Path
+    search_hybrid: bool = False
 
 
 def load_config(path: str | Path) -> Config:
@@ -31,4 +32,5 @@ def load_config(path: str | Path) -> Config:
         llm_model=str(raw["llm_model"]),
         embed_model=str(raw["embed_model"]),
         data_dir=Path(raw["data_dir"]),
+        search_hybrid=bool(raw.get("search_hybrid", False)),
     )

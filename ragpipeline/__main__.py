@@ -15,7 +15,7 @@ from ragpipeline.config import load_config
 from ragpipeline.guardrails import GuardrailError, validate_url
 from ragpipeline.logging_setup import setup_logging
 from ragpipeline.medallion import ensure_layout, gold_store_path
-from ragpipeline.store import Embedder, search
+from ragpipeline.store import Embedder, format_context, search, search_hybrid
 
 logger = setup_logging(Path("ragpipeline.log"))
 
@@ -114,17 +114,28 @@ def cmd_search(args):
     cfg = load_config(args.config)
     embedder = build_embedder(cfg.embed_model)
     data_dir = Path(cfg.data_dir)
+    filters = {}
+    if args.kind:
+        filters["kind"] = args.kind
+    if args.source:
+        filters["source"] = args.source
+    hybrid = args.hybrid if args.hybrid is not None else cfg.search_hybrid
 
     if args.all:
         stores = _find_stores(data_dir)
         if not stores:
             print("no stores found under", data_dir)
             return
+        if hybrid:
+            # hybrid relevance scores are not comparable across stores;
+            # --all keeps distance-ranked vector search
+            print("note: --hybrid applies to single-store search; "
+                  "--all uses vector search")
         hits = []
         for db in stores:
             try:
                 hits.extend(search(db, embedder, args.query, k=args.k,
-                                   with_distance=True))
+                                   with_distance=True, filters=filters or None))
             except Exception as e:  # one corrupt store must not kill search
                 logger.warning("skipping store %s: %s", db, e)
         # rank across stores by vector distance (lower = more relevant);
@@ -136,10 +147,19 @@ def cmd_search(args):
         if not db.exists():
             # legacy layout fallback
             db = data_dir / args.book / "store.lance"
-        hits = search(db, embedder, args.query, k=args.k)
+        if hybrid:
+            hits = search_hybrid(db, embedder, args.query, k=args.k,
+                                 filters=filters or None)
+        else:
+            hits = search(db, embedder, args.query, k=args.k,
+                          filters=filters or None)
 
     if not hits:
         print("no results")
+        return
+    if args.format_context:
+        records = [item[1] if isinstance(item, tuple) else item for item in hits]
+        print(format_context(records))
         return
     for item in hits:
         # --all yields (distance, Record); single-store yields Record
@@ -195,6 +215,16 @@ def main(argv=None):
     ps.add_argument("--all", action="store_true",
                     help="search every store under data_dir")
     ps.add_argument("--k", type=int, default=8)
+    ps.add_argument("--hybrid", action="store_true", default=None,
+                    help="vector+full-text hybrid search (single store; "
+                         "overrides search_hybrid in config)")
+    ps.add_argument("--kind", action="append",
+                    help="filter by classification kind (repeatable)")
+    ps.add_argument("--source", action="append",
+                    help="filter by source slug (repeatable)")
+    ps.add_argument("--format-context", action="store_true",
+                    dest="format_context",
+                    help="print delimited injection-hygiene context")
     ps.set_defaults(func=cmd_search)
 
     args = p.parse_args(argv)

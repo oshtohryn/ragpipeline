@@ -2,3 +2,4 @@ llm_url: http://127.0.0.1:9931/v1
 llm_model: Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf
 embed_model: BAAI/bge-m3
 data_dir: ./data
+search_hybrid: false  # default search mode; --hybrid CLI flag overrides
