@@ -37,11 +37,39 @@ checkpoint files under `data/<book-slug>/stages/`. Kill and re-run at any
 time: completed stages are skipped. Logs go to `data/<book-slug>/run.log`;
 extracted figures to `data/<book-slug>/figures/`.
 
+## Web & text sources
+
+```bash
+# single web page
+.venv/Scripts/python -m ragpipeline ingest-url https://example.com/article
+
+# bounded site crawl (sitemap.xml first, then same-host BFS)
+.venv/Scripts/python -m ragpipeline crawl https://example.com --max-pages 50
+
+# subreddit (official JSON API, PullPush archive fallback)
+.venv/Scripts/python -m ragpipeline ingest-reddit EngineeringStudents --limit 25
+
+# local .txt / .md / .html file
+.venv/Scripts/python -m ragpipeline ingest-file notes.md
+```
+
+Web/text sources land in `data/<source-slug>/` (e.g.
+`reddit-r-engineeringstudents`); every record carries `source`,
+`source_url`, and `collected_at`.
+
 ## Search
 
 ```bash
-python -m ragpipeline search "your query" --book <book-slug> --k 8
+# one source
+.venv/Scripts/python -m ragpipeline search "your query" --book <book-slug>
+
+# across every store under data/ (books + web + reddit, merged)
+.venv/Scripts/python -m ragpipeline search "your query" --all
 ```
+
+Note: `www.reddit.com` blocks anonymous JSON from some networks; the
+fetcher automatically falls back to the PullPush archive (posts only,
+no comment trees).
 
 ## Using the store from another project
 
