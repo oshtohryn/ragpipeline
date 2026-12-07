@@ -1,0 +1,98 @@
+"""Embed + LanceDB storage for knowledge records."""
+from pathlib import Path
+
+import lancedb
+
+from ragpipeline.models import Chunk, Classification, Figure, Record
+
+TABLE = "chunks"
+
+
+class Embedder:
+    """Lazy-loaded sentence-transformers embedder."""
+
+    def __init__(self, model_name: str):
+        self.model_name = model_name
+        self._model = None
+
+    def _load(self):
+        if self._model is None:
+            from sentence_transformers import SentenceTransformer
+            self._model = SentenceTransformer(self.model_name)
+        return self._model
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        model = self._load()
+        vecs = model.encode(texts, normalize_embeddings=True)
+        return [list(map(float, v)) for v in vecs]
+
+
+def _to_record(chunk: Chunk, cls: Classification,
+               figures: list[Figure]) -> Record:
+    figure_id = None
+    for f in figures:
+        if chunk.page_start <= f.page_no <= chunk.page_end and f.caption:
+            figure_id = f.figure_id
+            break
+    return Record(
+        chunk_id=cls.chunk_id,
+        book=chunk.book,
+        text=chunk.text,
+        kind=cls.kind,
+        score=cls.score,
+        summary=cls.summary,
+        page_start=chunk.page_start,
+        page_end=chunk.page_end,
+        heading=chunk.heading,
+        figure_id=figure_id,
+    )
+
+
+def store_records(chunks: list[Chunk], classifications: list[Classification],
+                  embedder, db_path: Path,
+                  figures: list[Figure] | None = None) -> None:
+    figures = figures or []
+    by_id = {c.chunk_id: c for c in chunks}
+    records = []
+    for cls in classifications:
+        if cls.kind == "filler":
+            continue
+        chunk = by_id.get(cls.chunk_id)
+        if chunk is None:
+            continue
+        records.append(_to_record(chunk, cls, figures))
+    if not records:
+        return
+
+    texts = [r.summary + "\n" + r.text[:500] for r in records]
+    vectors = embedder.embed(texts)
+
+    rows = []
+    for rec, vec in zip(records, vectors):
+        row = rec.__dict__ | {"vector": vec}
+        rows.append(row)
+
+    db = lancedb.connect(str(db_path))
+    if db.table_exists([TABLE]):
+        db.drop_table(TABLE)
+    table = db.create_table(TABLE, data=rows)
+    try:
+        table.create_fts_index("text", replace=True)
+    except Exception:
+        # FTS index is best-effort; vector search still works without it
+        pass
+
+
+def search(db_path: Path, embedder, query: str, k: int = 8) -> list[Record]:
+    db = lancedb.connect(str(db_path))
+    if not db.table_exists([TABLE]):
+        return []
+    table = db.open_table(TABLE)
+    vec = embedder.embed([query])[0]
+    results = table.search(vec).limit(k).to_list()
+    out = []
+    for r in results:
+        r.pop("vector", None)
+        out.append(Record(**{f: r.get(f) for f in Record.__dataclass_fields__}))
+    out.sort(key=lambda r: r.score or 0.0, reverse=True)
+    return out
