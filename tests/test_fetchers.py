@@ -70,13 +70,13 @@ def test_fetch_reddit_builds_documents():
              "author": "mathprof", "score": 25},
         ])
 
-    http = FakeHTTP(routes={"https://www.reddit.com": route})
+    http = FakeHTTP(routes={"https://old.reddit.com": route})
     docs = fetch_reddit("EngineeringStudents", limit=2, http=http)
     assert len(docs) == 2
     assert docs[0].source == "reddit-r-engineeringstudents"
     assert "Maxwell" in docs[0].text
     assert "nanoVNA" in docs[0].text
-    assert docs[0].url.startswith("https://www.reddit.com/r/EngineeringStudents")
+    assert docs[0].url.startswith("https://old.reddit.com/r/EngineeringStudents")
     assert docs[0].title == "Best way to learn RF?"
     # selftext-only posts still produce a doc
     assert "complex analysis" in docs[1].text
@@ -122,3 +122,24 @@ def test_crawl_site_max_pages_caps_requests():
     docs = crawl_site("https://site.example/", source="s", max_pages=2,
                       http=http, delay=0)
     assert len(docs) <= 2
+
+def test_fetch_reddit_pullpush_fallback():
+    # official endpoint blocked (403), PullPush archive serves the posts
+    def route(url):
+        if "pullpush" in url:
+            return FakeResponse(200, json_data={
+                "data": [
+                    {"id": "p1", "title": "Archive post one",
+                     "selftext": "body one", "permalink": "/r/x/comments/p1/"},
+                    {"id": "p2", "title": "Archive post two",
+                     "selftext": "", "permalink": "/r/x/comments/p2/"},
+                ], "metadata": {}, "error": None})
+        return FakeResponse(403, "blocked")
+
+    http = FakeHTTP(routes={"https": route})
+    docs = fetch_reddit("x", limit=5, http=http, delay=0)
+    assert len(docs) == 2
+    assert docs[0].title == "Archive post one"
+    assert "body one" in docs[0].text
+    assert docs[0].url == "https://www.reddit.com/r/x/comments/p1/"
+    assert docs[0].source == "reddit-r-x"

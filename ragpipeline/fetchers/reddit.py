@@ -6,23 +6,44 @@ from ragpipeline.models import Document
 from ragpipeline.utils import slugify
 
 
+# www.reddit.com 403s unauthenticated JSON requests; old.reddit.com usually
+# works, but some networks get blocked too — PullPush archive is the fallback.
+_REDDIT_BASE = "https://old.reddit.com"
+PULLPUSH_BASE = "https://api.pullpush.io"
+_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+       "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+
+
 def fetch_reddit(subreddit: str, limit: int = 25, sort: str = "top",
                  http=None, delay: float = 1.0) -> list[Document]:
-    """Pull subreddit threads via the public JSON API (no key needed)."""
+    """Pull subreddit threads: official JSON API first, PullPush fallback."""
     import time
 
     client = _http_client(http)
-    base = f"https://www.reddit.com/r/{subreddit}/{sort}.json"
+    source = f"reddit-r-{slugify(subreddit)}"
+    try:
+        docs = _fetch_reddit_official(client, subreddit, limit, sort,
+                                      source, delay)
+        if docs:
+            return docs
+    except RuntimeError:
+        pass
+    return _fetch_reddit_pullpush(client, subreddit, limit, sort, source,
+                                  delay)
+
+
+def _fetch_reddit_official(client, subreddit, limit, sort, source, delay):
+    import time
+    base = f"{_REDDIT_BASE}/r/{subreddit}/{sort}.json"
     resp = _get_json(client, base, {"limit": min(limit, 100)})
     children = resp.get("data", {}).get("children", [])
     docs = []
-    source = f"reddit-r-{slugify(subreddit)}"
     for child in children[:limit]:
         post = child.get("data", {})
         pid = post.get("id", "")
         title = post.get("title", "")
         selftext = post.get("selftext", "") or ""
-        permalink = "https://www.reddit.com" + post.get("permalink", "")
+        permalink = _REDDIT_BASE + post.get("permalink", "")
         comments_text = ""
         if selftext.strip():
             try:
@@ -46,18 +67,55 @@ def fetch_reddit(subreddit: str, limit: int = 25, sort: str = "top",
     return docs
 
 
-def _get_json(client, url, params):
+def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay):
+    """PullPush archive: posts only (no comment trees)."""
     import time
+    sort_type = "score" if sort == "top" else sort
+    url = (f"{PULLPUSH_BASE}/reddit/search/submission/"
+           f"?subreddit={subreddit}&size={min(limit, 100)}"
+           f"&sort=desc&sort_type={sort_type}")
+    resp = _get_json(client, url, {})
+    docs = []
+    for post in resp.get("data", [])[:limit]:
+        pid = post.get("id", "")
+        title = post.get("title", "")
+        selftext = post.get("selftext", "") or ""
+        body = "\n".join(x for x in [title, selftext] if x.strip())
+        if not body.strip():
+            continue
+        docs.append(Document(
+            doc_id=f"reddit-{pid}",
+            source=source,
+            title=title,
+            text=body,
+            url=f"https://www.reddit.com{post.get('permalink', '')}",
+            collected_at=_now(),
+        ))
+        time.sleep(delay)
+    return docs
+
+
+def _get_json(client, url, params):
+    import json as _json
+    import time
+    last = None
     for attempt in range(3):
-        resp = client.get(url, params=params,
-                          headers={"User-Agent": "ragpipeline/0.2"})
+        resp = client.get(url, params=params, headers={"User-Agent": _UA})
         if resp.status_code == 200:
-            return resp.json()
-        if resp.status_code == 429:
+            try:
+                return resp.json()
+            except (ValueError, _json.JSONDecodeError):
+                # 200 but not JSON (blocked/HTML interstitial): retry
+                last = "non-JSON body"
+                time.sleep(2 ** (attempt + 1))
+                continue
+        elif resp.status_code == 429:
             time.sleep(2 ** (attempt + 1))
             continue
-        raise RuntimeError(f"reddit fetch failed {resp.status_code}: {url}")
-    raise RuntimeError(f"reddit fetch exhausted retries: {url}")
+        else:
+            raise RuntimeError(
+                f"reddit fetch failed {resp.status_code}: {url}")
+    raise RuntimeError(f"reddit fetch exhausted retries ({last}): {url}")
 
 
 def _flatten_comments(comment_node, depth: int = 0, max_depth: int = 3) -> str:
