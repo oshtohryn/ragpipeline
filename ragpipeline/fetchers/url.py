@@ -23,8 +23,13 @@ def extract_html(html: str) -> tuple[str, str]:
     """Return (title, main_text) from an HTML page."""
     import trafilatura
 
-    text = trafilatura.extract(html, include_comments=False,
-                               include_tables=True)
+    # markdown output keeps ATX headings (#, ##) so chunk_document can
+    # build heading paths. Caveat: trafilatura 2.4 only emits markers for
+    # <article>/<main> content; bare-body pages degrade to plain text
+    # (chunk_document then falls back to title-only headings). The bs4
+    # fallback below stays plain text.
+    text = trafilatura.extract(html, output_format="markdown",
+                               include_comments=False, include_tables=True)
     title = trafilatura.extract(html, output_format="txt",
                                 include_comments=False) or ""
     if not text:

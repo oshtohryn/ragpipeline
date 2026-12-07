@@ -165,3 +165,27 @@ def test_fetch_url_writes_bronze_snapshot(tmp_path):
     bronze_files = list((tmp_path / "src" / "bronze").rglob("*.raw"))
     assert len(bronze_files) == 1
     assert "Skin depth" in bronze_files[0].read_text(encoding="utf-8")
+
+
+def test_extract_html_markdown_headings():
+    from ragpipeline.fetchers.url import extract_html
+    # trafilatura 2.4 keeps markdown heading markers for <article>/<main>
+    # content (our real-world fixture shape); bare-body pages lose them
+    html = ("<html><head><title>T</title></head><body><article>"
+            "<h1>Skin depth</h1>"
+            "<p>Current crowds near the surface.</p><h2>Causes</h2>"
+            "<p>Frequency and permeability.</p></article></body></html>")
+    title, text = extract_html(html)
+    # trafilatura prefers the page H1 over <title> (pre-existing behavior)
+    assert title.lower().startswith("skin depth")
+    assert "#" in text  # markdown heading marker survived
+    assert "Current crowds" in text
+
+
+def test_extract_html_bs4_fallback_still_plain():
+    # script-only page: trafilatura returns None -> bs4 fallback (no markdown)
+    from ragpipeline.fetchers.url import extract_html
+    html = "<html><head><title>Junk</title></head><body><script>var x=1;</script></body></html>"
+    title, text = extract_html(html)
+    assert title == "Junk"  # title from bs4 fallback
+    assert "#" not in text
