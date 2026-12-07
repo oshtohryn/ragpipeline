@@ -10,9 +10,14 @@ __pycache__/
 data/
 .prefect/
 .superpowers/
-ingest-run.log
+.serena/
 
-# misc
-nulsample-notes.md
+# logs (may contain local paths — never commit)
+*.log
+ingest-run.log
 ragpipeline.log
-data/
+
+# local scratch
+notes.md
+sample-notes.md
+nul

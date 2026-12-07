@@ -1,0 +1,17 @@
+#!/bin/sh
+# ragpipeline pre-commit hook: block commits that leak secrets or
+# personal paths. Install via hooks/install.sh (or copy to .git/hooks/).
+ROOT="$(git rev-parse --show-toplevel)"
+PY="$ROOT/.venv/Scripts/python"
+[ -x "$PY" ] || PY="$(command -v python3 || command -v python)"
+
+"$PY" "$ROOT/scripts/secret_scan.py"
+STATUS=$?
+if [ $STATUS -ne 0 ]; then
+    echo ""
+    echo "pre-commit: secret scan failed — fix the findings above or"
+    echo "remove them from the commit. Bypass (not recommended):"
+    echo "  git commit --no-verify"
+    exit $STATUS
+fi
+exit 0
