@@ -78,7 +78,8 @@ def _flatten_comments(comment_node, depth: int = 0, max_depth: int = 3) -> str:
         kind = child.get("kind")
         if kind == "t3":
             # link listing: recurse into the post's comment tree
-            out.append(_flatten_comments(data, depth, max_depth))
+            out.append(_flatten_comments(
+                {"data": data}, depth, max_depth))
             continue
         if kind != "t1":
             continue
