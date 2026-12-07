@@ -5,6 +5,7 @@ Test-only dependency on ragpipeline (runtime code never imports it).
 import sys
 from pathlib import Path
 
+import lancedb
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -51,3 +52,27 @@ def legacy_store(tmp_path):
 def otherbook_store(tmp_path):
     """A second slug so slug-error listing has >1 entry."""
     return _build(tmp_path / "data" / "otherbook" / "store.lance", "otherbook")
+
+
+@pytest.fixture
+def no_fts_store(tmp_path):
+    """Same rows as medallion_store but WITHOUT an FTS index.
+
+    Built directly via lancedb (store_records creates FTS best-effort).
+    """
+    root = tmp_path / "data" / "nofts" / "store.lance"
+    rows = []
+    emb = Fake8()
+    for i, (_, text, kind, summary) in enumerate(_ROWS):
+        chunk_id = f"nofts-c{i:05d}"
+        rows.append({
+            "chunk_id": chunk_id, "book": "nofts", "text": text,
+            "kind": kind, "score": 0.4, "summary": summary,
+            "page_start": 1, "page_end": 2, "heading": "H",
+            "figure_id": None, "source": "nofts", "source_url": None,
+            "collected_at": None,
+            "vector": emb.embed([text])[0],
+        })
+    db = lancedb.connect(str(root))
+    db.create_table("chunks", data=rows)
+    return root

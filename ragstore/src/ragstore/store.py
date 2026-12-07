@@ -1,16 +1,41 @@
 """Read-only access to ragpipeline LanceDB stores."""
+import logging
 import os
 from dataclasses import fields as _dataclass_fields
 from pathlib import Path
 
 import lancedb
 
-from .errors import StoreError
+from .errors import EmbeddingDimensionError, StoreError
 from .records import Record
 
 TABLE = "chunks"
 STORE_DIR = "store.lance"
 _FIELDS = tuple(f.name for f in _dataclass_fields(Record))
+_WHERE_COLUMNS = ("kind", "source", "book", "heading")
+log = logging.getLogger("ragstore")
+
+
+def _build_where(filters: dict | None) -> str | None:
+    """Whitelisted-column filters -> LanceDB where clause.
+
+    Values may be a str (=) or a list/tuple (IN). Single quotes are
+    escaped by doubling; unknown columns raise ValueError.
+    """
+    if not filters:
+        return None
+    parts = []
+    for col, val in filters.items():
+        if col not in _WHERE_COLUMNS:
+            raise ValueError(f"filter column not allowed: {col}")
+        if isinstance(val, (list, tuple)):
+            vals = ", ".join(
+                "'" + str(v).replace("'", "''") + "'" for v in val)
+            parts.append(f"{col} IN ({vals})")
+        else:
+            esc = str(val).replace("'", "''")
+            parts.append(f"{col} = '{esc}'")
+    return " AND ".join(parts)
 
 
 def _available_slugs(data_dir: Path) -> list[str]:
@@ -61,6 +86,72 @@ class Store:
         if not db.table_exists([TABLE]):
             return None
         return db.open_table(TABLE)
+
+    @staticmethod
+    def _has_fts(table) -> bool:
+        """True if an index covers the text column (FTS/INVERTED)."""
+        try:
+            for idx in table.list_indices():
+                cols = list(getattr(idx, "columns", []) or [])
+                itype = str(getattr(idx, "index_type", "")).upper()
+                if "text" in cols and ("FTS" in itype or "INVERTED" in itype):
+                    return True
+        except Exception:
+            return False
+        return False
+
+    @staticmethod
+    def _check_dim(table, vec) -> None:
+        """Raise EmbeddingDimensionError unless len(vec) matches the store."""
+        try:
+            field = table.schema.field("vector")
+            expected = field.type.list_size
+        except Exception:
+            return  # schema introspection unavailable; skip the guard
+        if expected and len(vec) != expected:
+            raise EmbeddingDimensionError(expected=expected, actual=len(vec))
+
+    def search(self, query: str, k: int = 8, filters: dict | None = None,
+               embedder=None) -> list[Record]:
+        """Search one store.
+
+        Ladder: no embedder -> lexical FTS (StoreError if no index);
+        embedder + FTS index -> hybrid (RRF), falling back to vector when
+        the store rejects full-text queries; embedder without index ->
+        vector. Filter columns are whitelisted (see _build_where).
+        """
+        table = self._table()
+        if table is None:
+            return []
+        where = _build_where(filters)  # may raise ValueError
+        if embedder is None:
+            if not self._has_fts(table):
+                raise StoreError(
+                    "store has no full-text index; pass an embedder=... "
+                    "or rebuild the store with one")
+            q = table.search(query).limit(k)
+            if where:
+                q = q.where(where)
+            return [_row_to_record(r) for r in q.to_list()]
+
+        vec = embedder.embed([query])[0]
+        self._check_dim(table, vec)
+        if self._has_fts(table):
+            q = table.search(query_type="hybrid").vector(vec).text(query).limit(k)
+            if where:
+                q = q.where(where)
+            try:
+                return [_row_to_record(r) for r in q.to_list()]
+            except Exception as exc:
+                msg = str(exc).lower()
+                if "full text" not in msg and "inverted" not in msg:
+                    raise
+                log.warning("hybrid search unavailable (%s); "
+                            "falling back to vector search", exc)
+        q = table.search(vec).limit(k)
+        if where:
+            q = q.where(where)
+        return [_row_to_record(r) for r in q.to_list()]
 
     def records(self, kind: str | None = None, source: str | None = None,
                 limit: int = 100) -> list[Record]:
