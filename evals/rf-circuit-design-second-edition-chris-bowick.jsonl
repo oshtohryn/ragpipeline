@@ -1,0 +1,8 @@
+{"q": "What causes skin effect in conductors and how is skin depth related to frequency?", "relevant": ["rf-circuit-design-second-edition-chris-bowick-c00005"], "note": "chapter 1 skin depth derivation"}
+{"q": "How does the Q of an inductor vary with frequency?", "relevant": ["rf-circuit-design-second-edition-chris-bowick-c00012"], "note": "FIG 1-18 Q variation discussion"}
+{"q": "Why are toroids self-shielding?", "relevant": ["rf-circuit-design-second-edition-chris-bowick-c00015"], "note": "toroid self-shielding properties"}
+{"q": "What is discussed in the resonant circuits chapter introduction?", "relevant": ["rf-circuit-design-second-edition-chris-bowick-c00025"], "note": "chapter 2 parallel resonance intro"}
+{"q": "How do you design an impedance matching L network?", "relevant": ["rf-circuit-design-second-edition-chris-bowick-c00063"], "note": "FIG 4-5 simple impedance-match network"}
+{"q": "What is the outer boundary of the Smith chart?", "relevant": ["rf-circuit-design-second-edition-chris-bowick-c00073"], "note": "R = 0 circle"}
+{"q": "What are S parameters and incident/reflected waves?", "relevant": ["rf-circuit-design-second-edition-chris-bowick-c00103"], "note": "FIG 5-13 incident and reflected waves"}
+{"q": "Which receiver architectures are compared in the RF front-end chapter?", "relevant": ["rf-circuit-design-second-edition-chris-bowick-c00169", "rf-circuit-design-second-edition-chris-bowick-c99999"], "note": "direct conversion / zero-IF receivers; c99999 is a deliberately stale id to exercise the miss/warning path"}

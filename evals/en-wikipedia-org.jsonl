@@ -1,0 +1,6 @@
+{"q": "What is the skin effect in electromagnetism?", "relevant": ["en-wikipedia-org-c00000", "en-wikipedia-org-c00001"], "note": "core definition, both chunks carry it"}
+{"q": "How does frequency affect skin depth?", "relevant": ["en-wikipedia-org-c00000", "en-wikipedia-org-c00001"], "note": "frequency dependence paragraph"}
+{"q": "What is the skin depth of copper at 60 Hz?", "relevant": ["en-wikipedia-org-c00000", "en-wikipedia-org-c00001"], "note": "specific fact: about 8.5 mm"}
+{"q": "How can increased AC resistance from skin effect be mitigated?", "relevant": ["en-wikipedia-org-c00000", "en-wikipedia-org-c00001"], "note": "litz wire and tubular conductors"}
+{"q": "What causes skin effect physically?", "relevant": ["en-wikipedia-org-c00000", "en-wikipedia-org-c00001"], "note": "opposing eddy currents from changing magnetic field"}
+{"q": "What wire is used for high-current motor windings?", "relevant": ["en-wikipedia-org-c99999", "en-wikipedia-org-c00000"], "note": "deliberately stale id alongside a real one; the store has no motor-winding content so this exercises the miss path"}
