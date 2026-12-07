@@ -2,19 +2,33 @@
 name = "ragpipeline"
 version = "0.1.0"
 description = "Book PDF ingestion pipeline: parse, figures, chunk, classify, embed into LanceDB"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 dependencies = [
-    "pymupdf",
-    "prefect",
-    "lancedb",
-    "sentence-transformers",
-    "openai",
-    "rich",
-    "pyyaml",
+    "pymupdf>=1.24",
+    "prefect>=3.9",
+    "lancedb>=0.42",
+    "sentence-transformers>=6.3",
+    "openai>=2.0",
+    "rich>=13.0",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+ragpipeline = "ragpipeline.__main__:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ragpipeline"]
+
+[tool.uv]
+# torch wheels for cp314 are patchy; keep resolution on 3.12/3.13
+package = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

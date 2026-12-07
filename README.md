@@ -5,11 +5,22 @@ Ingests large book PDFs into a searchable LanceDB store of "best pieces"
 own figures), using a local llama.cpp server for classification and
 sentence-transformers (BAAI/bge-m3) for embeddings.
 
-## Setup
+## Setup (uv — recommended)
+
+```bash
+uv sync --extra dev --native-tls   # creates .venv from uv.lock
+```
+
+> `--native-tls` is needed on this machine because the Anaconda
+> `SSL_CERT_FILE` env var points at a missing file. If yours is fine,
+> plain `uv sync --extra dev` works.
+
+Or with plain pip:
 
 ```bash
 python -m venv .venv
-.venv/Scripts/python -m pip install -e ".[dev]"
+.venv/Scripts/python -m pip install -r requirements.txt
+.venv/Scripts/python -m pip install -e . --no-deps
 ```
 
 Edit `config.yaml`: `llm_url` / `llm_model` (llama-server OpenAI endpoint),
@@ -40,7 +51,7 @@ point at it directly:
 ```python
 import lancedb
 db = lancedb.connect("data/<book-slug>/store.lance")
-table = db.open_table("records")
+table = db.open_table("chunks")  # table name: "chunks"
 ```
 
 Or reuse this package's helpers:
@@ -66,5 +77,8 @@ and `figure_id` (nullable, links to the book's own figure image).
 ```bash
 .venv/Scripts/python -m pytest tests/ -q
 ```
+
+Regenerate `requirements.txt` after dependency changes:
+`uv export --no-dev --no-emit-project --format requirements-txt -o requirements.txt`
 
 Tests use fake LLM/embedder — no server or model download needed.
