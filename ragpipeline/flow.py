@@ -37,7 +37,7 @@ from ragpipeline.medallion import (
 )
 from ragpipeline.models import Chunk, Classification, Figure, Page
 from ragpipeline.store import Embedder, store_records
-from ragpipeline.stages.chunk import chunk_pages
+from ragpipeline.stages.chunk import chunk_document, chunk_pages
 from ragpipeline.stages.classify import classify_and_rank
 from ragpipeline.stages.figures import extract_figures
 from ragpipeline.stages.parse import parse_pdf
@@ -218,13 +218,9 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             meta_by_chunk = {}
             n = 0
             for doc in documents:
-                page = Page(
-                    page_no=1,
-                    text=doc.text,
-                    headings=[doc.title] if doc.title else [],
-                    sparse=len(doc.text.strip()) < 50,
-                )
-                doc_chunks = chunk_pages([page], slug)
+                # structure-aware: markdown headings become heading paths;
+                # headerless text packs exactly like the legacy path
+                doc_chunks = chunk_document(doc, slug)
                 for c in doc_chunks:
                     c.chunk_id = f"{slug}-c{n:05d}"
                     n += 1
