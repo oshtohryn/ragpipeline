@@ -116,7 +116,14 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         pass
 
 
-def search(db_path: Path, embedder, query: str, k: int = 8) -> list[Record]:
+def search(db_path: Path, embedder, query: str, k: int = 8,
+           with_distance: bool = False):
+    """Vector search one store.
+
+    Returns list[Record] in LanceDB's similarity order. With
+    with_distance=True returns list[(distance, Record)] — needed to rank
+    results across multiple stores by true relevance.
+    """
     db = lancedb.connect(str(db_path))
     if not db.table_exists([TABLE]):
         return []
@@ -127,6 +134,8 @@ def search(db_path: Path, embedder, query: str, k: int = 8) -> list[Record]:
     results = table.search(vec).limit(k).to_list()
     out = []
     for r in results:
+        dist = r.get("_distance")
         r.pop("vector", None)
-        out.append(Record(**{f: r.get(f) for f in Record.__dataclass_fields__}))
+        rec = Record(**{f: r.get(f) for f in Record.__dataclass_fields__})
+        out.append((dist, rec) if with_distance else rec)
     return out

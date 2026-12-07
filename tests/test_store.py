@@ -121,3 +121,38 @@ def test_store_records_stamps_source_meta(tmp_path):
     assert hit.source == "reddit-x"
     assert hit.source_url == "https://x/1"
     assert hit.collected_at == "2026-12-07"
+
+
+def test_search_with_distance_orders_by_relevance(tmp_path):
+    import lancedb
+    from ragpipeline.store import store_records, search
+
+    # two chunks: "alpha topic" close to query vector, "beta topic" far;
+    # but alpha gets the LOW classification score
+    emb = DictEmbedder({
+        "alpha topic": [1, 0, 0, 0, 0, 0, 0, 0],
+        "beta topic": [0, 0, 0, 1, 0, 0, 0, 0],
+        "query about alpha": [1, 0, 0, 0, 0, 0, 0, 0],
+    })
+    from ragpipeline.models import Chunk, Classification
+    chunks = [
+        Chunk(chunk_id="c1", book="b", text="alpha topic content here",
+              page_start=1, page_end=1, heading=""),
+        Chunk(chunk_id="c2", book="b", text="beta topic content here",
+              page_start=1, page_end=1, heading=""),
+    ]
+    cls = [
+        Classification(chunk_id="c1", kind="concept", score=0.1,
+                       summary="alpha topic content here"),
+        Classification(chunk_id="c2", kind="concept", score=0.9,
+                       summary="beta topic content here"),
+    ]
+    db = tmp_path / "store.lance"
+    store_records(chunks, cls, emb, db)
+    results = search(db, emb, "query about alpha", k=2, with_distance=True)
+    # closest vector first, regardless of classification score
+    assert results[0][1].text.startswith("alpha")
+    assert results[0][0] < results[1][0]
+    # default (no with_distance) still returns plain Records
+    plain = search(db, emb, "query about alpha", k=2)
+    assert plain[0].text.startswith("alpha")

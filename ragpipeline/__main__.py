@@ -123,11 +123,14 @@ def cmd_search(args):
         hits = []
         for db in stores:
             try:
-                hits.extend(search(db, embedder, args.query, k=args.k))
+                hits.extend(search(db, embedder, args.query, k=args.k,
+                                   with_distance=True))
             except Exception as e:  # one corrupt store must not kill search
                 logger.warning("skipping store %s: %s", db, e)
-        hits.sort(key=lambda r: -(r.score or 0.0))
-        hits = hits[: args.k]
+        # rank across stores by vector distance (lower = more relevant);
+        # classification score is metadata, not query relevance
+        hits.sort(key=lambda dr: dr[0] if dr[0] is not None else 9e9)
+        hits = [(d, r) for d, r in hits[: args.k]]
     else:
         db = data_dir / args.book / "gold" / "store.lance"
         if not db.exists():
@@ -138,7 +141,9 @@ def cmd_search(args):
     if not hits:
         print("no results")
         return
-    for h in hits:
+    for item in hits:
+        # --all yields (distance, Record); single-store yields Record
+        h = item[1] if isinstance(item, tuple) else item
         fig = f" [fig:{h.figure_id}]" if h.figure_id else ""
         src = f" ({h.source})" if h.source else ""
         when = f" @{h.collected_at}" if h.collected_at else ""
