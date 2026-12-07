@@ -47,7 +47,9 @@ class LLMClient:
                 last_err = e
                 if attempt < MAX_ATTEMPTS - 1:
                     time.sleep(1.0 * (attempt + 1))
-        raise last_err
+        if last_err is not None:
+            raise last_err
+        raise RuntimeError("LLM request failed with no captured error")
 
 
 def _extract_json(content: str) -> dict:

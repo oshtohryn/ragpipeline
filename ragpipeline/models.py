@@ -1,5 +1,5 @@
 """Dataclasses shared across pipeline stages."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
@@ -69,8 +69,8 @@ class Document:
     text: str
     url: str | None = None
     collected_at: str = ""
-    images: list = None  # list[Figure] downloaded from the page
+    images: list = field(default_factory=list)  # list[Figure]
 
     def __post_init__(self):
-        if self.images is None:
+        if self.images is None:  # tolerate explicit images=None callers
             self.images = []
