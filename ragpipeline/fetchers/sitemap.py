@@ -1,4 +1,5 @@
 """Bounded site crawl: sitemap.xml first, else same-host BFS."""
+import logging
 import re
 import time
 from urllib.parse import urljoin, urlparse
@@ -13,17 +14,27 @@ _ASSET_EXT = re.compile(
 
 
 def crawl_site(root_url: str, source: str, max_pages: int = 50,
-               delay: float = 1.5, http=None) -> list[Document]:
+               delay: float = 1.5, http=None, bronze_root=None) -> list[Document]:
+    import logging
+    logging.getLogger("ragpipeline.fetch").info(
+        "crawl start: %s (max %d pages)", root_url, max_pages)
     client = _http_client(http)
     host = urlparse(root_url).netloc
     urls: list[str] = []
 
     # 1. try sitemap.xml
-    sm = client.get(urljoin(root_url, "sitemap.xml"))
-    if sm.status_code == 200 and ("<urlset" in sm.text
-                                  or "<sitemapindex" in sm.text):
-        urls = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm.text)
-        urls = [u for u in urls if urlparse(u).netloc == host]
+    try:
+        sm = client.get(urljoin(root_url, "sitemap.xml"))
+        if sm.status_code == 200 and ("<urlset" in sm.text
+                                      or "<sitemapindex" in sm.text):
+            urls = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm.text)
+            urls = [u for u in urls if urlparse(u).netloc == host]
+            if urls:
+                logging.getLogger("ragpipeline.fetch").info(
+                    "sitemap: %d same-host urls", len(urls))
+    except Exception as e:
+        logging.getLogger("ragpipeline.fetch").warning(
+            "sitemap fetch failed (%s); falling back to BFS", e)
 
     # 2. fallback: BFS from root, same host, skip assets
     if not urls:
@@ -31,7 +42,12 @@ def crawl_site(root_url: str, source: str, max_pages: int = 50,
         queue = [root_url]
         while queue and len(urls) < max_pages:
             u = queue.pop(0)
-            resp = client.get(u)
+            try:
+                resp = client.get(u)
+            except Exception as e:
+                logging.getLogger("ragpipeline.fetch").warning(
+                    "BFS fetch error %s: %s", u, e)
+                continue
             if resp.status_code != 200:
                 continue
             urls.append(u)
@@ -51,10 +67,20 @@ def crawl_site(root_url: str, source: str, max_pages: int = 50,
             time.sleep(delay)
 
     docs = []
-    for u in urls[:max_pages]:
+    targets = urls[:max_pages]
+    log = logging.getLogger("ragpipeline.fetch")
+    try:
+        from tqdm import tqdm
+        bar = tqdm(targets, desc=f"crawl {source}", unit="page")
+    except ImportError:
+        bar = targets
+    for u in bar:
         try:
-            docs.append(fetch_url(u, source=source, http=http))
-        except RuntimeError:
+            docs.append(fetch_url(u, source=source, http=http,
+                                  bronze_root=bronze_root))
+        except RuntimeError as e:
+            log.warning("skip %s: %s", u, e)
             continue
         time.sleep(delay)
+    log.info("crawl done: %d/%d pages fetched", len(docs), len(targets))
     return docs

@@ -1,11 +1,23 @@
-"""CLI: python -m ragpipeline ingest|search|ingest-url|crawl|..."""
+"""CLI: python -m ragpipeline ingest|search|ingest-url|crawl|...
+
+Every command:
+- validates inputs up front (guardrails) — bad input fails fast with a
+  clear message, not a deep traceback
+- logs to <source>/run.log and console
+- shows progress (rich bars in flows, tqdm in fetch loops)
+"""
 import argparse
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
 from ragpipeline.config import load_config
+from ragpipeline.guardrails import GuardrailError, validate_url
+from ragpipeline.logging_setup import setup_logging
+from ragpipeline.medallion import ensure_layout, gold_store_path
 from ragpipeline.store import Embedder, search
+
+logger = setup_logging(Path("ragpipeline.log"))
 
 
 def build_embedder(model_name: str):
@@ -15,6 +27,13 @@ def build_embedder(model_name: str):
 def _source_slug(url: str) -> str:
     host = urlparse(url).netloc or "local"
     return host.replace("www.", "").replace(".", "-")
+
+
+def _find_stores(data_dir: Path):
+    """Gold stores, plus legacy flat stores from older layouts."""
+    stores = sorted(data_dir.glob("*/gold/store.lance"))
+    legacy = sorted(data_dir.glob("*/store.lance"))
+    return stores + [s for s in legacy if s not in stores]
 
 
 def cmd_ingest(args):
@@ -27,22 +46,34 @@ def cmd_ingest(args):
 def cmd_ingest_url(args):
     from ragpipeline.fetchers.url import fetch_url
     from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
     cfg = load_config(args.config)
+    url = validate_url(args.url)
     embedder = build_embedder(cfg.embed_model)
-    slug = _source_slug(args.url)
-    doc = fetch_url(args.url, source=slug)
+    slug = _source_slug(url)
+    root = ensure_layout(Path(cfg.data_dir) / slug)
+    doc = fetch_url(url, source=slug, bronze_root=root)
+    validate_document_guard(doc)
     run_source([doc], cfg, Path(cfg.data_dir), slug, embedder=embedder)
+
+
+def validate_document_guard(doc):
+    from ragpipeline.guardrails import validate_document
+    validate_document(doc)
 
 
 def cmd_crawl(args):
     from ragpipeline.fetchers.sitemap import crawl_site
     from ragpipeline.flow import run_source
     cfg = load_config(args.config)
+    url = validate_url(args.url)
     embedder = build_embedder(cfg.embed_model)
-    slug = _source_slug(args.url)
-    docs = crawl_site(args.url, source=slug, max_pages=args.max_pages,
-                      delay=args.delay)
+    slug = _source_slug(url)
+    root = ensure_layout(Path(cfg.data_dir) / slug)
+    docs = crawl_site(url, source=slug, max_pages=args.max_pages,
+                      delay=args.delay, bronze_root=root)
     if not docs:
+        logger.warning("crawl fetched no pages from %s", url)
         print("no pages fetched")
         return
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
@@ -54,8 +85,11 @@ def cmd_ingest_reddit(args):
     cfg = load_config(args.config)
     embedder = build_embedder(cfg.embed_model)
     slug = f"reddit-r-{args.subreddit.lower()}"
-    docs = fetch_reddit(args.subreddit, limit=args.limit, sort=args.sort)
+    root = ensure_layout(Path(cfg.data_dir) / slug)
+    docs = fetch_reddit(args.subreddit, limit=args.limit, sort=args.sort,
+                        bronze_root=root)
     if not docs:
+        logger.warning("reddit fetch returned no usable threads")
         print("no threads fetched")
         return
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
@@ -65,10 +99,14 @@ def cmd_ingest_file(args):
     from ragpipeline.fetchers.url import fetch_file
     from ragpipeline.flow import run_source
     from ragpipeline.utils import slugify
+    path = Path(args.path)
+    if not path.exists():
+        raise GuardrailError(f"file not found: {path}")
     cfg = load_config(args.config)
     embedder = build_embedder(cfg.embed_model)
-    slug = slugify(Path(args.path).stem)
-    doc = fetch_file(args.path)
+    slug = slugify(path.stem)
+    doc = fetch_file(path)
+    validate_document_guard(doc)
     run_source([doc], cfg, Path(cfg.data_dir), slug, embedder=embedder)
 
 
@@ -78,18 +116,23 @@ def cmd_search(args):
     data_dir = Path(cfg.data_dir)
 
     if args.all:
-        stores = sorted(data_dir.glob("*/store.lance"))
+        stores = _find_stores(data_dir)
         if not stores:
             print("no stores found under", data_dir)
             return
         hits = []
         for db in stores:
-            for h in search(db, embedder, args.query, k=args.k):
-                hits.append(h)
+            try:
+                hits.extend(search(db, embedder, args.query, k=args.k))
+            except Exception as e:  # one corrupt store must not kill search
+                logger.warning("skipping store %s: %s", db, e)
         hits.sort(key=lambda r: -(r.score or 0.0))
         hits = hits[: args.k]
     else:
-        db = data_dir / args.book / "store.lance"
+        db = data_dir / args.book / "gold" / "store.lance"
+        if not db.exists():
+            # legacy layout fallback
+            db = data_dir / args.book / "store.lance"
         hits = search(db, embedder, args.query, k=args.k)
 
     if not hits:
@@ -98,8 +141,9 @@ def cmd_search(args):
     for h in hits:
         fig = f" [fig:{h.figure_id}]" if h.figure_id else ""
         src = f" ({h.source})" if h.source else ""
+        when = f" @{h.collected_at}" if h.collected_at else ""
         print(f"- [{h.kind} {h.score:.2f}] p{h.page_start}-{h.page_end}"
-              f"{fig}{src}")
+              f"{fig}{src}{when}")
         print(f"  {h.summary}")
         if h.source_url:
             print(f"  {h.source_url}")
@@ -151,7 +195,21 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.cmd == "search" and not args.all and not args.book:
         p.error("search requires --book <slug> or --all")
-    args.func(args)
+
+    try:
+        args.func(args)
+    except GuardrailError as e:
+        logger.error("guardrail: %s", e)
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(2)
+    except FileNotFoundError as e:
+        logger.error("%s", e)
+        print(f"error: {e}", file=sys.stderr)
+        sys.exit(2)
+    except KeyboardInterrupt:
+        logger.warning("interrupted by user")
+        print("interrupted", file=sys.stderr)
+        sys.exit(130)
 
 
 if __name__ == "__main__":

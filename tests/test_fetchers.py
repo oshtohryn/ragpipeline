@@ -150,3 +150,18 @@ def test_fetch_reddit_pullpush_fallback():
     assert "body one" in docs[0].text
     assert docs[0].url == "https://www.reddit.com/r/x/comments/p1/"
     assert docs[0].source == "reddit-r-x"
+
+
+def test_fetch_url_writes_bronze_snapshot(tmp_path):
+    from ragpipeline.fetchers.url import fetch_url
+    from ragpipeline.medallion import ensure_layout
+    root = ensure_layout(tmp_path / "src")
+    http = FakeHTTP(routes={
+        "https://example.com": FakeResponse(
+            200, ARTICLE_HTML)})
+    doc = fetch_url("https://example.com/page", source="src", http=http,
+                    bronze_root=root)
+    assert doc.text  # extracted fine
+    bronze_files = list((tmp_path / "src" / "bronze").rglob("*.raw"))
+    assert len(bronze_files) == 1
+    assert "Skin depth" in bronze_files[0].read_text(encoding="utf-8")

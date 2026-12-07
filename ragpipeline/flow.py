@@ -1,4 +1,14 @@
-"""Prefect flow: staged ingestion with checkpoints, progress bars, logs."""
+"""Prefect flows: staged ingestion with medallion layout, checkpoints,
+progress bars, and structured logging.
+
+Layout per source (medallion):
+    data/<slug>/
+        bronze/            raw fetched content (HTML/JSON/text snapshots)
+        silver/stages/     parse/figures/chunks/classifications checkpoints
+        gold/figures/      extracted figure images
+        gold/store.lance   enriched, embedded records (the RAG store)
+        run.log            full structured log of the run
+"""
 import json
 import logging
 import os
@@ -19,52 +29,59 @@ if not (_cert and Path(_cert).exists()):
 from prefect import flow, get_run_logger, task
 
 from ragpipeline.config import Config
+from ragpipeline.guardrails import validate_config, validate_document
 from ragpipeline.llm import LLMClient
+from ragpipeline.logging_setup import setup_logging
+from ragpipeline.medallion import (
+    ensure_layout, gold_figures_dir, gold_store_path, silver_stages_dir,
+)
 from ragpipeline.models import Chunk, Classification, Figure, Page
 from ragpipeline.store import Embedder, store_records
 from ragpipeline.stages.chunk import chunk_pages
 from ragpipeline.stages.classify import classify_and_rank
 from ragpipeline.stages.figures import extract_figures
 from ragpipeline.stages.parse import parse_pdf
-from ragpipeline.utils import book_dir, slugify
+from ragpipeline.utils import slugify
 
-STAGES = ("parse", "figures", "chunks", "classifications")
+logger = logging.getLogger("ragpipeline")
 
 
-def save_stage(bdir: Path, name: str, data) -> None:
-    (bdir / "stages" / f"{name}.json").write_text(
+def _stages_dir(root: Path) -> Path:
+    return silver_stages_dir(root)
+
+
+def save_stage(root: Path, name: str, data) -> None:
+    d = _stages_dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.json").write_text(
         json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
-def load_stage(bdir: Path, name: str):
-    p = bdir / "stages" / f"{name}.json"
+def load_stage(root: Path, name: str):
+    p = _stages_dir(root) / f"{name}.json"
     if not p.exists():
         return None
     try:
         return json.loads(p.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
+    except (json.JSONDecodeError, OSError) as e:
+        logger.warning("corrupt stage checkpoint %s: %s — will re-run stage",
+                       p, e)
         return None
-
-
-def _setup_logging(bdir: Path):
-    logger = logging.getLogger("ragpipeline")
-    if not any(isinstance(h, logging.FileHandler) for h in logger.handlers):
-        h = logging.FileHandler(bdir / "run.log", encoding="utf-8")
-        h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-        logger.addHandler(h)
-        logger.setLevel(logging.INFO)
 
 
 @flow(name="book-ingest")
 def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
                client=None, embedder=None) -> None:
     """Ingest a book PDF end-to-end, resuming from stage checkpoints."""
+    validate_config(config)
     pdf_path = Path(pdf_path)
+    if not pdf_path.exists():
+        raise FileNotFoundError(f"pdf not found: {pdf_path}")
     book = slugify(pdf_path.stem)
-    bdir = book_dir(data_dir, book)
-    _setup_logging(bdir)
-    logger = get_run_logger()
-    logger.info("ingesting %s into %s", pdf_path, bdir)
+    root = ensure_layout(Path(data_dir) / book)
+    setup_logging(root / "run.log")
+    run_logger = get_run_logger()
+    logger.info("=== book-ingest start: %s -> %s", pdf_path, root)
 
     if client is None:
         client = LLMClient(config)
@@ -80,61 +97,70 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
 
         @task(name="parse")
         def t_parse():
-            cached = load_stage(bdir, "parse")
+            cached = load_stage(root, "parse")
             if cached is not None:
-                logger.info("resuming, skipping parse")
+                logger.info("[parse] checkpoint found, skipping")
                 return [Page(**c) for c in cached]
+            logger.info("[parse] extracting text from %s", pdf_path.name)
             pages = parse_pdf(
                 pdf_path,
                 progress=lambda step, total: progress.update(
                     parse_bar, total=total, completed=step))
-            save_stage(bdir, "parse", [asdict(p) for p in pages])
+            save_stage(root, "parse", [asdict(p) for p in pages])
+            logger.info("[parse] done: %d pages", len(pages))
             return pages
 
         @task(name="figures")
         def t_figures(pages):
-            cached = load_stage(bdir, "figures")
+            cached = load_stage(root, "figures")
             if cached is not None:
-                logger.info("resuming, skipping figures")
+                logger.info("[figures] checkpoint found, skipping")
                 return [Figure(**c) for c in cached]
+            logger.info("[figures] extracting figures")
             figs = extract_figures(
-                pdf_path, book, bdir / "figures", pages,
+                pdf_path, book, gold_figures_dir(root), pages,
                 progress=lambda step, total: progress.update(
                     fig_bar, total=total, completed=step))
-            save_stage(bdir, "figures", [asdict(f) for f in figs])
+            save_stage(root, "figures", [asdict(f) for f in figs])
+            logger.info("[figures] done: %d figures", len(figs))
             return figs
 
         @task(name="chunks")
         def t_chunks(pages):
-            cached = load_stage(bdir, "chunks")
+            cached = load_stage(root, "chunks")
             if cached is not None:
-                logger.info("resuming, skipping chunks")
+                logger.info("[chunks] checkpoint found, skipping")
                 return [Chunk(**c) for c in cached]
             chunks = chunk_pages(pages, book)
             progress.update(chunk_bar, total=len(chunks), completed=len(chunks))
-            save_stage(bdir, "chunks", [asdict(c) for c in chunks])
+            save_stage(root, "chunks", [asdict(c) for c in chunks])
+            logger.info("[chunks] done: %d chunks", len(chunks))
             return chunks
 
         @task(name="classify")
         def t_classify(chunks, figures):
-            cached = load_stage(bdir, "classifications")
+            cached = load_stage(root, "classifications")
             if cached is not None:
-                logger.info("resuming, skipping classify")
+                logger.info("[classify] checkpoint found, skipping")
                 return [Classification(**c) for c in cached]
+            logger.info("[classify] classifying %d chunks via %s",
+                        len(chunks), config.llm_url)
             cls = classify_and_rank(
                 chunks, figures, client,
                 progress=lambda step, total: progress.update(
                     cls_bar, total=total, completed=step))
-            save_stage(bdir, "classifications", [asdict(c) for c in cls])
+            save_stage(root, "classifications", [asdict(c) for c in cls])
+            logger.info("[classify] done: %d classifications", len(cls))
             return cls
 
         @task(name="store")
         def t_store(chunks, cls, figures):
-            store_records(chunks, cls, embedder, bdir / "store.lance",
-                          figures=figures)
-            save_stage(bdir, "done", {"chunks": len(chunks),
+            db = gold_store_path(root)
+            logger.info("[store] embedding + writing %s", db)
+            store_records(chunks, cls, embedder, db, figures=figures)
+            save_stage(root, "done", {"chunks": len(chunks),
                                       "figures": len(figures)})
-            logger.info("store written: %d chunks, %d figures",
+            logger.info("[store] done: %d chunks, %d figures",
                         len(chunks), len(figures))
 
         pages = t_parse()
@@ -143,7 +169,8 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
         cls = t_classify(chunks, figures)
         t_store(chunks, cls, figures)
 
-    logger.info("done: %s", bdir)
+    logger.info("=== book-ingest done: %s", root)
+    run_logger.info("ingest complete: %s", root)
 
 
 @flow(name="source-ingest")
@@ -154,13 +181,16 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
     Same staging/checkpointing as run_ingest, minus parse/figure extraction
     (fetchers already produced text); chunks carry source metadata.
     """
-    from ragpipeline.models import Document
-
+    validate_config(config)
     data_dir = Path(data_dir)
-    bdir = book_dir(data_dir, slug)
-    _setup_logging(bdir)
-    logger = get_run_logger()
-    logger.info("ingesting %d documents into %s", len(documents), bdir)
+    root = ensure_layout(data_dir / slug)
+    setup_logging(root / "run.log")
+    run_logger = get_run_logger()
+    documents = list(documents)
+    for doc in documents:
+        validate_document(doc)
+    logger.info("=== source-ingest start: %d documents -> %s",
+                len(documents), root)
 
     if client is None:
         client = LLMClient(config)
@@ -174,9 +204,9 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
 
         @task(name="chunks")
         def t_chunks():
-            cached = load_stage(bdir, "chunks")
+            cached = load_stage(root, "chunks")
             if cached is not None:
-                logger.info("resuming, skipping chunks")
+                logger.info("[chunks] checkpoint found, skipping")
                 return ([Chunk(**c) for c in cached],
                         {c["chunk_id"]: c.get("_meta") for c in cached})
             # chunk each document separately so every chunk maps to its
@@ -203,36 +233,43 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                     }
             progress.update(chunk_bar, total=len(chunks),
                             completed=len(chunks))
-            save_stage(bdir, "chunks",
+            save_stage(root, "chunks",
                        [asdict(c) | {"_meta": meta_by_chunk[c.chunk_id]}
                         for c in chunks])
+            logger.info("[chunks] done: %d chunks from %d documents",
+                        len(chunks), len(documents))
             return chunks, meta_by_chunk
 
         @task(name="classify")
         def t_classify(chunks):
-            cached = load_stage(bdir, "classifications")
+            cached = load_stage(root, "classifications")
             if cached is not None:
-                logger.info("resuming, skipping classify")
+                logger.info("[classify] checkpoint found, skipping")
                 return [Classification(**c) for c in cached]
             figures = [f for doc in documents for f in (doc.images or [])]
+            logger.info("[classify] classifying %d chunks", len(chunks))
             cls = classify_and_rank(
                 chunks, figures, client,
                 progress=lambda step, total: progress.update(
                     cls_bar, total=total, completed=step))
-            save_stage(bdir, "classifications", [asdict(c) for c in cls])
+            save_stage(root, "classifications", [asdict(c) for c in cls])
+            logger.info("[classify] done: %d classifications", len(cls))
             return cls
 
         @task(name="store")
         def t_store(chunks, cls, meta_by_chunk):
-            store_records(chunks, cls, embedder, bdir / "store.lance",
+            db = gold_store_path(root)
+            logger.info("[store] embedding + writing %s", db)
+            store_records(chunks, cls, embedder, db,
                           meta_by_chunk=meta_by_chunk)
-            save_stage(bdir, "done", {"chunks": len(chunks),
+            save_stage(root, "done", {"chunks": len(chunks),
                                       "documents": len(documents)})
-            logger.info("store written: %d chunks from %d documents",
+            logger.info("[store] done: %d chunks from %d documents",
                         len(chunks), len(documents))
 
         chunks, meta_by_chunk = t_chunks()
         cls = t_classify(chunks)
         t_store(chunks, cls, meta_by_chunk)
 
-    logger.info("done: %s", bdir)
+    logger.info("=== source-ingest done: %s", root)
+    run_logger.info("ingest complete: %s", root)

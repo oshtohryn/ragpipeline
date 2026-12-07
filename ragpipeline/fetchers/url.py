@@ -61,15 +61,30 @@ def fetch_file(path) -> Document:
     )
 
 
-def fetch_url(url: str, source: str, http=None) -> Document:
-    """Fetch a single page and extract its main content."""
+def fetch_url(url: str, source: str, http=None, bronze_root=None) -> Document:
+    """Fetch a single page and extract its main content.
+
+    bronze_root: if given (a medallion source root), the raw HTML is
+    snapshotted under bronze/ for reproducibility.
+    """
+    import logging
+    log = logging.getLogger("ragpipeline.fetch")
     client = _http_client(http)
-    resp = client.get(url)
+    log.info("fetching %s", url)
+    try:
+        resp = client.get(url)
+    except Exception as e:
+        raise RuntimeError(f"fetch error for {url}: {e}") from e
     if resp.status_code != 200:
         raise RuntimeError(f"fetch failed {resp.status_code}: {url}")
+    if bronze_root is not None:
+        from ragpipeline.medallion import bronze_path
+        bronze_path(bronze_root, "fetch", url, resp.text)
+        log.debug("bronze snapshot written for %s", url)
     title, text = extract_html(resp.text)
     if not text:
         raise RuntimeError(f"no extractable content: {url}")
+    log.info("fetched %s: %d chars extracted", url, len(text))
     return Document(
         doc_id=slugify(url),
         source=source,

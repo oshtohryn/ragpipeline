@@ -15,30 +15,54 @@ _UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 
 def fetch_reddit(subreddit: str, limit: int = 25, sort: str = "top",
-                 http=None, delay: float = 1.0) -> list[Document]:
+                 http=None, delay: float = 1.0, bronze_root=None) -> list[Document]:
     """Pull subreddit threads: official JSON API first, PullPush fallback."""
+    import logging
     import time
 
+    log = logging.getLogger("ragpipeline.fetch")
     client = _http_client(http)
     source = f"reddit-r-{slugify(subreddit)}"
     try:
+        log.info("reddit: trying official API for r/%s", subreddit)
         docs = _fetch_reddit_official(client, subreddit, limit, sort,
-                                      source, delay)
+                                      source, delay, bronze_root)
         if docs:
+            log.info("reddit: official API gave %d docs", len(docs))
             return docs
-    except RuntimeError:
-        pass
-    return _fetch_reddit_pullpush(client, subreddit, limit, sort, source,
-                                  delay)
+        log.warning("reddit: official API returned nothing, "
+                    "falling back to PullPush")
+    except RuntimeError as e:
+        log.warning("reddit: official API failed (%s), "
+                    "falling back to PullPush", e)
+    docs = _fetch_reddit_pullpush(client, subreddit, limit, sort, source,
+                                  delay, bronze_root)
+    log.info("reddit: PullPush gave %d docs", len(docs))
+    return docs
 
 
-def _fetch_reddit_official(client, subreddit, limit, sort, source, delay):
+def _fetch_reddit_official(client, subreddit, limit, sort, source, delay,
+                           bronze_root=None):
+    import logging
     import time
+
+    log = logging.getLogger("ragpipeline.fetch")
     base = f"{_REDDIT_BASE}/r/{subreddit}/{sort}.json"
     resp = _get_json(client, base, {"limit": min(limit, 100)})
+    if bronze_root is not None:
+        from ragpipeline.medallion import bronze_path
+        import json as _json
+        bronze_path(bronze_root, "reddit-listing",
+                    f"r-{subreddit}-{sort}", _json.dumps(resp))
     children = resp.get("data", {}).get("children", [])
     docs = []
-    for child in children[:limit]:
+    try:
+        from tqdm import tqdm
+        bar = tqdm(children[:limit], desc=f"reddit r/{subreddit}",
+                   unit="thread")
+    except ImportError:
+        bar = children[:limit]
+    for child in bar:
         post = child.get("data", {})
         pid = post.get("id", "")
         title = post.get("title", "")
@@ -53,7 +77,7 @@ def _fetch_reddit_official(client, subreddit, limit, sort, source, delay):
                 comments_text = ""
         body = "\n".join(x for x in [title, selftext, comments_text]
                          if x.strip())
-        if not body.strip():
+        if len(body.strip()) < 40:
             continue
         docs.append(Document(
             doc_id=f"reddit-{pid}",
@@ -64,10 +88,12 @@ def _fetch_reddit_official(client, subreddit, limit, sort, source, delay):
             collected_at=_now(),
         ))
         time.sleep(delay)
+    log.info("official API: %d usable threads", len(docs))
     return docs
 
 
-def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay):
+def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay,
+                           bronze_root=None):
     """PullPush archive: posts only (no comment trees)."""
     import time
     sort_type = "score" if sort == "top" else sort
@@ -75,8 +101,20 @@ def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay):
            f"?subreddit={subreddit}&size={min(limit, 100)}"
            f"&sort=desc&sort_type={sort_type}")
     resp = _get_json(client, url, {})
+    if bronze_root is not None:
+        from ragpipeline.medallion import bronze_path
+        import json as _json
+        bronze_path(bronze_root, "pullpush-listing",
+                    f"r-{subreddit}-{sort}", _json.dumps(resp))
     docs = []
-    for post in resp.get("data", [])[:limit]:
+    posts = resp.get("data", [])[:limit]
+    try:
+        from tqdm import tqdm
+        bar = tqdm(posts, desc=f"reddit r/{subreddit} (pullpush)",
+                   unit="post")
+    except ImportError:
+        bar = posts
+    for post in bar:
         pid = post.get("id", "")
         title = post.get("title", "")
         selftext = post.get("selftext", "") or ""

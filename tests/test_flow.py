@@ -2,6 +2,8 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
+import pytest
+
 from ragpipeline.config import Config
 from ragpipeline.flow import run_ingest
 from ragpipeline.models import Page
@@ -39,8 +41,10 @@ def test_flow_end_to_end_synthetic(tmp_path):
     data_dir = tmp_path / "data"
     run_ingest(pdf, cfg, data_dir, client=FakeClient(), embedder=FakeEmbedder())
 
-    assert (data_dir / "tiny" / "stages" / "done.json").exists()
-    hits = search(data_dir / "tiny" / "store.lance", FakeEmbedder(),
+    # medallion layout: silver stages, gold store
+    assert (data_dir / "tiny" / "silver" / "stages" / "done.json").exists()
+    assert (data_dir / "tiny" / "gold" / "store.lance").exists()
+    hits = search(data_dir / "tiny" / "gold" / "store.lance", FakeEmbedder(),
                   "synthetic summary", k=3)
     assert len(hits) == 1
     assert hits[0].kind == "concept"
@@ -52,13 +56,13 @@ def test_resume_skips_completed_stage(tmp_path):
     cfg = _config(tmp_path)
     data_dir = tmp_path / "data"
     book_dir = data_dir / "tiny"
-    (book_dir / "stages").mkdir(parents=True)
+    (book_dir / "silver" / "stages").mkdir(parents=True)
 
     # pre-write a valid parse.json checkpoint
     fake_pages = [Page(page_no=1, text="pre-parsed page content that is long "
                                        "enough to not be sparse at all.",
                        headings=[], sparse=False)]
-    (book_dir / "stages" / "parse.json").write_text(
+    (book_dir / "silver" / "stages" / "parse.json").write_text(
         json.dumps([asdict(p) for p in fake_pages]), encoding="utf-8")
 
     client = FakeClient()
@@ -67,7 +71,8 @@ def test_resume_skips_completed_stage(tmp_path):
     # if parse had re-run, chunks would come from the real pdf text;
     # instead the checkpointed page flows through, and classify ran once
     assert client.calls == 1
-    chunks = json.loads((book_dir / "stages" / "chunks.json").read_text())
+    chunks = json.loads(
+        (book_dir / "silver" / "stages" / "chunks.json").read_text())
     assert "pre-parsed page content" in chunks[0]["text"]
 
 
@@ -90,7 +95,8 @@ def test_ingest_cli_runs(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
     cli.main(["ingest", str(pdf), "--config", str(cfg_path)])
-    assert (tmp_path / "data" / "tiny" / "stages" / "done.json").exists()
+    assert (tmp_path / "data" / "tiny" / "silver" / "stages"
+            / "done.json").exists()
 
     # search subcommand through the CLI as well
     cli.main(["search", "synthetic summary", "--config", str(cfg_path),
@@ -108,7 +114,7 @@ def test_flow_tiny_pdf_completes(tmp_path):
     cfg = _config(tmp_path)
     data_dir = tmp_path / "data"
     run_ingest(tiny, cfg, data_dir, client=FakeClient(), embedder=FakeEmbedder())
-    assert (data_dir / "tiny2" / "stages" / "done.json").exists()
+    assert (data_dir / "tiny2" / "silver" / "stages" / "done.json").exists()
 
 
 def test_run_source_end_to_end(tmp_path):
@@ -127,9 +133,10 @@ def test_run_source_end_to_end(tmp_path):
     run_source(docs, cfg, data_dir, "test-src",
                client=FakeClient(), embedder=FakeEmbedder())
 
-    assert (data_dir / "test-src" / "stages" / "done.json").exists()
-    hits = search(data_dir / "test-src" / "store.lance", FakeEmbedder(),
-                  "synthetic summary", k=3)
+    assert (data_dir / "test-src" / "silver" / "stages"
+            / "done.json").exists()
+    hits = search(data_dir / "test-src" / "gold" / "store.lance",
+                  FakeEmbedder(), "synthetic summary", k=3)
     assert len(hits) == 1
     assert hits[0].source == "test-src"
     assert hits[0].source_url == "https://test/src/1"
@@ -156,7 +163,8 @@ def test_ingest_file_cli(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
     cli.main(["ingest-file", str(md), "--config", str(cfg_path)])
-    assert (tmp_path / "data" / "notes" / "stages" / "done.json").exists()
+    assert (tmp_path / "data" / "notes" / "silver" / "stages"
+            / "done.json").exists()
 
 
 def test_search_all_merges_stores(tmp_path, monkeypatch, capsys):
@@ -179,8 +187,10 @@ def test_search_all_merges_stores(tmp_path, monkeypatch, capsys):
         f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
     cfg = _config(tmp_path)
     data_dir = tmp_path / "data"
-    for slug, txt in [("src-a", "alpha topic content here"),
-                      ("src-b", "beta topic content here")]:
+    for slug, txt in [("src-a", "alpha topic content that is long enough "
+                                "to pass the document guardrail here"),
+                      ("src-b", "beta topic content that is long enough "
+                                "to pass the document guardrail here")]:
         run_source([Document(doc_id="d", source=slug, title="t", text=txt,
                              collected_at="2026-12-07")],
                    cfg, data_dir, slug,
@@ -190,3 +200,18 @@ def test_search_all_merges_stores(tmp_path, monkeypatch, capsys):
               "--all"])
     out = capsys.readouterr().out
     assert "src-a" in out and "src-b" in out
+
+
+def test_cli_ingest_url_guardrail_rejects_bad_url(tmp_path, capsys):
+    from ragpipeline import __main__ as cli
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        "llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
+        f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    # bad scheme must exit non-zero with a clear message, not traceback
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["ingest-url", "ftp://x.example.com/a",
+                  "--config", str(cfg_path)])
+    assert ei.value.code != 0
+    err = capsys.readouterr().err
+    assert "unsupported url scheme" in err.lower() or "guardrail" in err.lower()
