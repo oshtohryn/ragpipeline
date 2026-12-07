@@ -39,6 +39,28 @@ def extract_html(html: str) -> tuple[str, str]:
     return title, (text or "").strip()
 
 
+def fetch_file(path) -> Document:
+    """Read a local .txt/.md/.html file into a Document."""
+    from pathlib import Path
+
+    p = Path(path)
+    raw = p.read_text(encoding="utf-8", errors="replace")
+    if p.suffix.lower() in (".html", ".htm"):
+        title, text = extract_html(raw)
+    else:
+        title, text = "", raw.strip()
+    if not text:
+        raise RuntimeError(f"no content in {p}")
+    return Document(
+        doc_id=slugify(p.stem),
+        source=slugify(p.stem),
+        title=title or p.stem,
+        text=text,
+        url=None,
+        collected_at=_now(),
+    )
+
+
 def fetch_url(url: str, source: str, http=None) -> Document:
     """Fetch a single page and extract its main content."""
     client = _http_client(http)

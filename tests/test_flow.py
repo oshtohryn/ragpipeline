@@ -109,3 +109,84 @@ def test_flow_tiny_pdf_completes(tmp_path):
     data_dir = tmp_path / "data"
     run_ingest(tiny, cfg, data_dir, client=FakeClient(), embedder=FakeEmbedder())
     assert (data_dir / "tiny2" / "stages" / "done.json").exists()
+
+
+def test_run_source_end_to_end(tmp_path):
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    docs = [
+        Document(doc_id="d1", source="test-src", title="Grounding basics",
+                 text="Grounding is the foundation of every RF layout. "
+                      "A poor ground plane radiates and couples noise into "
+                      "sensitive traces, ruining receiver sensitivity.",
+                 url="https://test/src/1", collected_at="2026-12-07"),
+    ]
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    run_source(docs, cfg, data_dir, "test-src",
+               client=FakeClient(), embedder=FakeEmbedder())
+
+    assert (data_dir / "test-src" / "stages" / "done.json").exists()
+    hits = search(data_dir / "test-src" / "store.lance", FakeEmbedder(),
+                  "synthetic summary", k=3)
+    assert len(hits) == 1
+    assert hits[0].source == "test-src"
+    assert hits[0].source_url == "https://test/src/1"
+    assert hits[0].collected_at == "2026-12-07"
+
+
+def test_ingest_file_cli(tmp_path, monkeypatch):
+    md = tmp_path / "notes.md"
+    md.write_text("# Amplifier design\n\nGain staging matters more than "
+                  "gain itself. Every stage before the last one dominates "
+                  "the noise figure of the whole chain.\n", encoding="utf-8")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
+        f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+
+    from ragpipeline import __main__ as cli
+    import ragpipeline.flow as flow_mod
+    monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
+
+    class FakeEmbedderFactory:
+        def __call__(self, name):
+            return FakeEmbedder()
+
+    monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
+    cli.main(["ingest-file", str(md), "--config", str(cfg_path)])
+    assert (tmp_path / "data" / "notes" / "stages" / "done.json").exists()
+
+
+def test_search_all_merges_stores(tmp_path, monkeypatch, capsys):
+    from ragpipeline import __main__ as cli
+    import ragpipeline.flow as flow_mod
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
+
+    class FakeEmbedderFactory:
+        def __call__(self, name):
+            return FakeEmbedder()
+
+    monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
+
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
+        f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    for slug, txt in [("src-a", "alpha topic content here"),
+                      ("src-b", "beta topic content here")]:
+        run_source([Document(doc_id="d", source=slug, title="t", text=txt,
+                             collected_at="2026-12-07")],
+                   cfg, data_dir, slug,
+                   client=FakeClient(), embedder=FakeEmbedder())
+
+    cli.main(["search", "synthetic summary", "--config", str(cfg_path),
+              "--all"])
+    out = capsys.readouterr().out
+    assert "src-a" in out and "src-b" in out

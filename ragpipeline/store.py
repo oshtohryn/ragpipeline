@@ -71,8 +71,13 @@ def _to_record(chunk: Chunk, cls: Classification,
 def store_records(chunks: list[Chunk], classifications: list[Classification],
                   embedder, db_path: Path,
                   figures: list[Figure] | None = None,
-                  meta: dict | None = None) -> None:
-    """meta: optional {source, source_url, collected_at} stamped on records."""
+                  meta: dict | None = None,
+                  meta_by_chunk: dict | None = None) -> None:
+    """meta: one {source, source_url, collected_at} for all records.
+
+    meta_by_chunk: optional {chunk_id: meta} for per-chunk source metadata
+    (web sources where one store holds many documents).
+    """
     figures = figures or []
     by_id = {c.chunk_id: c for c in chunks}
     records = []
@@ -82,7 +87,8 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         chunk = by_id.get(cls.chunk_id)
         if chunk is None:
             continue
-        records.append(_to_record(chunk, cls, figures, meta))
+        m = (meta_by_chunk or {}).get(cls.chunk_id, meta)
+        records.append(_to_record(chunk, cls, figures, m))
     db = lancedb.connect(str(db_path))
     if not records:
         # still produce a valid (empty) table so downstream search works;

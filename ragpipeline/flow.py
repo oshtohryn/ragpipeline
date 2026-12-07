@@ -144,3 +144,95 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
         t_store(chunks, cls, figures)
 
     logger.info("done: %s", bdir)
+
+
+@flow(name="source-ingest")
+def run_source(documents, config: Config, data_dir: Path, slug: str,
+               client=None, embedder=None) -> None:
+    """Ingest fetched Documents (web/text/reddit) into one source store.
+
+    Same staging/checkpointing as run_ingest, minus parse/figure extraction
+    (fetchers already produced text); chunks carry source metadata.
+    """
+    from ragpipeline.models import Document
+
+    data_dir = Path(data_dir)
+    bdir = book_dir(data_dir, slug)
+    _setup_logging(bdir)
+    logger = get_run_logger()
+    logger.info("ingesting %d documents into %s", len(documents), bdir)
+
+    if client is None:
+        client = LLMClient(config)
+    if embedder is None:
+        embedder = Embedder(config.embed_model)
+
+    from rich.progress import Progress
+    with Progress() as progress:
+        chunk_bar = progress.add_task("chunks", total=None)
+        cls_bar = progress.add_task("classify", total=None)
+
+        @task(name="chunks")
+        def t_chunks():
+            cached = load_stage(bdir, "chunks")
+            if cached is not None:
+                logger.info("resuming, skipping chunks")
+                return ([Chunk(**c) for c in cached],
+                        {c["chunk_id"]: c.get("_meta") for c in cached})
+            # chunk each document separately so every chunk maps to its
+            # source document exactly; renumber chunk_ids globally
+            chunks = []
+            meta_by_chunk = {}
+            n = 0
+            for doc in documents:
+                page = Page(
+                    page_no=1,
+                    text=doc.text,
+                    headings=[doc.title] if doc.title else [],
+                    sparse=len(doc.text.strip()) < 50,
+                )
+                doc_chunks = chunk_pages([page], slug)
+                for c in doc_chunks:
+                    c.chunk_id = f"{slug}-c{n:05d}"
+                    n += 1
+                    chunks.append(c)
+                    meta_by_chunk[c.chunk_id] = {
+                        "source": doc.source,
+                        "source_url": doc.url,
+                        "collected_at": doc.collected_at,
+                    }
+            progress.update(chunk_bar, total=len(chunks),
+                            completed=len(chunks))
+            save_stage(bdir, "chunks",
+                       [asdict(c) | {"_meta": meta_by_chunk[c.chunk_id]}
+                        for c in chunks])
+            return chunks, meta_by_chunk
+
+        @task(name="classify")
+        def t_classify(chunks):
+            cached = load_stage(bdir, "classifications")
+            if cached is not None:
+                logger.info("resuming, skipping classify")
+                return [Classification(**c) for c in cached]
+            figures = [f for doc in documents for f in (doc.images or [])]
+            cls = classify_and_rank(
+                chunks, figures, client,
+                progress=lambda step, total: progress.update(
+                    cls_bar, total=total, completed=step))
+            save_stage(bdir, "classifications", [asdict(c) for c in cls])
+            return cls
+
+        @task(name="store")
+        def t_store(chunks, cls, meta_by_chunk):
+            store_records(chunks, cls, embedder, bdir / "store.lance",
+                          meta_by_chunk=meta_by_chunk)
+            save_stage(bdir, "done", {"chunks": len(chunks),
+                                      "documents": len(documents)})
+            logger.info("store written: %d chunks from %d documents",
+                        len(chunks), len(documents))
+
+        chunks, meta_by_chunk = t_chunks()
+        cls = t_classify(chunks)
+        t_store(chunks, cls, meta_by_chunk)
+
+    logger.info("done: %s", bdir)
