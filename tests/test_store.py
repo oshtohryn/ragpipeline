@@ -1,7 +1,13 @@
 import hashlib
+import logging
+
+import lancedb
 
 from ragpipeline.models import Chunk, Classification, Record
-from ragpipeline.store import Embedder, search, store_records
+from ragpipeline.store import (
+    TABLE, Embedder, _build_where, _row_to_record,
+    search, search_hybrid, store_records,
+)
 
 
 class FakeEmbedder:
@@ -121,6 +127,98 @@ def test_store_records_stamps_source_meta(tmp_path):
     assert hit.source == "reddit-x"
     assert hit.source_url == "https://x/1"
     assert hit.collected_at == "2026-12-07"
+
+
+def _table_without_fts(tmp_path, chunks, cls, embedder):
+    """Build a store, then rebuild its table WITHOUT an FTS index
+    (simulates a legacy store created before best-effort FTS)."""
+    db_path = tmp_path / "store.lance"
+    store_records(chunks, cls, embedder, db_path)
+    db = lancedb.connect(str(db_path))
+    table = db.open_table(TABLE)
+    rows = table.to_arrow().to_pylist()
+    schema = table.schema
+    db.drop_table(TABLE)
+    t2 = db.create_table(TABLE, schema=schema)
+    t2.add(rows)
+    return db_path
+
+
+def test_row_to_record_ignores_search_columns():
+    row = {"chunk_id": "b-c00000", "book": "b", "text": "hi", "kind": "concept",
+           "score": 0.5, "summary": "s", "page_start": 1, "page_end": 1,
+           "heading": "", "figure_id": None, "source": "s", "source_url": None,
+           "collected_at": None, "vector": [0.0] * 8, "_distance": 0.1}
+    rec = _row_to_record(row)
+    assert rec.chunk_id == "b-c00000"
+    assert rec.kind == "concept"
+    assert rec.text == "hi"
+
+
+def test_build_where_whitelist_and_escaping():
+    assert _build_where(None) is None
+    assert _build_where({}) is None
+    assert _build_where({"kind": "argument"}) == "kind = 'argument'"
+    assert _build_where({"kind": ["argument", "quote"]}) == "kind IN ('argument', 'quote')"
+    assert _build_where({"source": "o'brien"}) == "source = 'o''brien'"
+    assert _build_where({"kind": ["a"], "book": "b"}) == "kind IN ('a') AND book = 'b'"
+    try:
+        _build_where({"vector": "x"})
+        raise AssertionError("expected ValueError")
+    except ValueError:
+        pass
+
+
+def test_search_hybrid_returns_results(tmp_path):
+    db_path = tmp_path / "store.lance"
+    chunks = [_chunk(0, "skin depth and conductor losses"),
+              _chunk(1, "impedance matching networks")]
+    cls = [_cls(0, "concept", 0.9, "skin depth explanation"),
+           _cls(1, "concept", 0.8, "matching networks")]
+    store_records(chunks, cls, FakeEmbedder(), db_path)
+    hits = search_hybrid(db_path, FakeEmbedder(), "skin depth", k=2)
+    assert len(hits) == 2
+    assert hits[0].text.startswith("skin depth")  # FTS match ranks first
+
+
+def test_search_hybrid_falls_back_without_fts(tmp_path, caplog):
+    chunks = [_chunk(0, "skin depth and conductor losses"),
+              _chunk(1, "impedance matching networks")]
+    cls = [_cls(0, "concept", 0.9, "skin depth explanation"),
+           _cls(1, "concept", 0.8, "matching networks")]
+    db_path = _table_without_fts(tmp_path, chunks, cls, FakeEmbedder())
+    with caplog.at_level(logging.WARNING):
+        hits = search_hybrid(db_path, FakeEmbedder(), "skin depth", k=2)
+    assert len(hits) == 2  # vector fallback produced results, no crash
+    assert any("hybrid" in m.message.lower() or "falling back" in m.message.lower()
+               for m in caplog.records)
+
+
+def test_search_hybrid_missing_table(tmp_path):
+    assert search_hybrid(tmp_path / "nope.lance", FakeEmbedder(), "q") == []
+
+
+def test_search_hybrid_filters_by_kind(tmp_path):
+    db_path = tmp_path / "store.lance"
+    chunks = [_chunk(0, "skin depth text"), _chunk(1, "other text")]
+    cls = [_cls(0, "concept", 0.9, "a"), _cls(1, "quote", 0.5, "b")]
+    store_records(chunks, cls, FakeEmbedder(), db_path)
+    hits = search_hybrid(db_path, FakeEmbedder(), "text", k=5,
+                         filters={"kind": ["concept"]})
+    assert hits and all(h.kind == "concept" for h in hits)
+
+
+def test_search_vector_path_accepts_filters(tmp_path):
+    db_path = tmp_path / "store.lance"
+    chunks = [_chunk(0, "skin depth text"), _chunk(1, "other text")]
+    cls = [_cls(0, "concept", 0.9, "a"), _cls(1, "quote", 0.5, "b")]
+    store_records(chunks, cls, FakeEmbedder(), db_path)
+    hits = search(db_path, FakeEmbedder(), "text", k=5,
+                  filters={"kind": "quote"})
+    assert hits and all(h.kind == "quote" for h in hits)
+    with_distance = search(db_path, FakeEmbedder(), "text", k=5,
+                           with_distance=True, filters={"kind": "quote"})
+    assert all(dist is not None for dist, _ in with_distance)
 
 
 def test_search_with_distance_orders_by_relevance(tmp_path):

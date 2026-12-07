@@ -1,13 +1,19 @@
 """Embed + LanceDB storage for knowledge records."""
+import logging
 from pathlib import Path
 
 import lancedb
 import pyarrow as pa
+from lancedb.index import FTS
 from lancedb.schema import vector as ldb_vector
 
 from ragpipeline.models import Chunk, Classification, Figure, Record
 
 TABLE = "chunks"
+log = logging.getLogger(__name__)
+
+# metadata columns allowed in search filters (never free-form SQL)
+_WHERE_COLUMNS = ("kind", "source", "book", "heading")
 
 
 class Embedder:
@@ -110,19 +116,49 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         db.drop_table(TABLE)
     table = db.create_table(TABLE, data=rows)
     try:
-        table.create_fts_index("text", replace=True)
+        table.create_index("text", config=FTS())
     except Exception:
         # FTS index is best-effort; vector search still works without it
+        # (search_hybrid falls back to vector-only on legacy stores)
         pass
 
 
+def _row_to_record(row: dict) -> Record:
+    """Map a LanceDB result row (which may carry vector/_distance/_relevance_score)
+    onto a Record, ignoring search-only columns."""
+    return Record(**{f: row.get(f) for f in Record.__dataclass_fields__})
+
+
+def _build_where(filters: dict | None) -> str | None:
+    """Whitelisted-column filters -> LanceDB where clause.
+
+    Values may be a str (=) or a list/tuple (IN). Single quotes are
+    escaped by doubling; unknown columns raise ValueError.
+    """
+    if not filters:
+        return None
+    parts = []
+    for col, val in filters.items():
+        if col not in _WHERE_COLUMNS:
+            raise ValueError(f"filter column not allowed: {col}")
+        if isinstance(val, (list, tuple)):
+            vals = ", ".join(
+                "'" + str(v).replace("'", "''") + "'" for v in val)
+            parts.append(f"{col} IN ({vals})")
+        else:
+            esc = str(val).replace("'", "''")
+            parts.append(f"{col} = '{esc}'")
+    return " AND ".join(parts)
+
+
 def search(db_path: Path, embedder, query: str, k: int = 8,
-           with_distance: bool = False):
+           with_distance: bool = False, filters: dict | None = None):
     """Vector search one store.
 
     Returns list[Record] in LanceDB's similarity order. With
     with_distance=True returns list[(distance, Record)] — needed to rank
-    results across multiple stores by true relevance.
+    results across multiple stores by true relevance. `filters` narrows
+    results to whitelisted metadata columns (see _build_where).
     """
     db = lancedb.connect(str(db_path))
     if not db.table_exists([TABLE]):
@@ -131,11 +167,46 @@ def search(db_path: Path, embedder, query: str, k: int = 8,
     vec = embedder.embed([query])[0]
     # keep LanceDB's vector-similarity order; classification score is
     # metadata about the chunk, not a measure of relevance to the query
-    results = table.search(vec).limit(k).to_list()
+    q = table.search(vec).limit(k)
+    where = _build_where(filters)
+    if where:
+        q = q.where(where)
+    results = q.to_list()
     out = []
     for r in results:
         dist = r.get("_distance")
         r.pop("vector", None)
-        rec = Record(**{f: r.get(f) for f in Record.__dataclass_fields__})
+        rec = _row_to_record(r)
         out.append((dist, rec) if with_distance else rec)
     return out
+
+
+def search_hybrid(db_path: Path, embedder, query: str, k: int = 8,
+                  filters: dict | None = None) -> list[Record]:
+    """Vector + full-text hybrid search (RRF fusion inside LanceDB).
+
+    Falls back to plain vector search (with a warning) when the store has
+    no FTS index — legacy stores stay readable. Returns records in
+    relevance order; hybrid rows carry no _distance, only fusion scores.
+    """
+    db = lancedb.connect(str(db_path))
+    if not db.table_exists([TABLE]):
+        return []
+    table = db.open_table(TABLE)
+    vec = embedder.embed([query])[0]
+    where = _build_where(filters)
+    q = table.search(query_type="hybrid").vector(vec).text(query).limit(k)
+    if where:
+        q = q.where(where)
+    try:
+        rows = q.to_list()
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "full text" not in msg and "inverted" not in msg:
+            raise
+        log.warning("hybrid search unavailable (%s); falling back to vector search", exc)
+        q2 = table.search(vec).limit(k)
+        if where:
+            q2 = q2.where(where)
+        rows = q2.to_list()
+    return [_row_to_record(r) for r in rows]
