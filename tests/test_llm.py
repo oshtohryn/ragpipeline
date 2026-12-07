@@ -1,0 +1,109 @@
+import json
+
+import pytest
+
+from ragpipeline.config import Config
+from ragpipeline.llm import LLMClient, parse_classification
+from ragpipeline.models import Classification
+
+
+def _config():
+    return Config(llm_url="http://fake/v1", llm_model="m", embed_model="e",
+                  data_dir=None)
+
+
+class FakeCompletions:
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        r = self.responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+class _Chat:
+    def __init__(self, completions):
+        self.completions = completions
+
+
+class FakeTransport:
+    def __init__(self, responses):
+        self._completions = FakeCompletions(responses)
+        self.chat = _Chat(self._completions)
+
+
+def _resp(content):
+    class Msg:
+        pass
+
+    m = Msg()
+    m.content = content
+    class Choice:
+        pass
+    c = Choice()
+    c.message = m
+    class R:
+        pass
+    r = R()
+    r.choices = [c]
+    return r
+
+
+def _client(responses):
+    t = FakeTransport(responses)
+    return LLMClient(_config(), transport=t)
+
+
+# transport attribute used by tests below is the FakeTransport itself
+
+
+def test_chat_json_sends_enable_thinking_false():
+    t = FakeTransport([_resp('{"kind": "concept", "score": 0.9, "summary": "s"}')])
+    client = LLMClient(_config(), transport=t)
+    out = client.chat_json("sys", "usr")
+    assert out == {"kind": "concept", "score": 0.9, "summary": "s"}
+    kw = t.chat.completions.calls[0]
+    assert kw["extra_body"]["chat_template_kwargs"]["enable_thinking"] is False
+    assert kw["model"] == "m"
+
+
+def test_retries_on_transient_error():
+    t = FakeTransport([RuntimeError("boom"), RuntimeError("boom"),
+                       _resp('{"kind": "quote", "score": 0.5, "summary": "q"}')])
+    client = LLMClient(_config(), transport=t)
+    out = client.chat_json("sys", "usr")
+    assert out["kind"] == "quote"
+    assert len(t.chat.completions.calls) == 3
+
+
+def test_gives_up_after_three_failures():
+    client = _client([RuntimeError("a"), RuntimeError("b"), RuntimeError("c")])
+    with pytest.raises(RuntimeError):
+        client.chat_json("sys", "usr")
+
+
+def test_parse_classification_valid():
+    c = parse_classification({"kind": "argument", "score": 0.8, "summary": "x"},
+                             chunk_id="c1")
+    assert c == Classification(chunk_id="c1", kind="argument", score=0.8,
+                               summary="x")
+
+
+def test_parse_classification_garbage_falls_back():
+    c = parse_classification(None, chunk_id="c1")
+    assert c.chunk_id == "c1"
+    assert c.kind == "concept"
+    assert c.score == 0.5
+    c2 = parse_classification({"kind": "nonsense", "score": "abc"}, chunk_id="c2")
+    assert c2.kind == "concept"
+    assert c2.score == 0.5
+
+
+def test_parse_classification_clamps_score():
+    c = parse_classification({"kind": "quote", "score": 5, "summary": "x"},
+                             chunk_id="c3")
+    assert c.score == 1.0
