@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "langchain-core>=0.3", "ragstore"]
 
 [project.scripts]
 ragpipeline = "ragpipeline.__main__:main"
@@ -32,6 +32,10 @@ packages = ["ragpipeline"]
 [tool.uv]
 # torch wheels for cp314 are patchy; keep resolution on 3.12/3.13
 package = true
+
+[tool.uv.sources]
+# local second package, installed editable for ragstore/ tests
+ragstore = { path = "ragstore", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

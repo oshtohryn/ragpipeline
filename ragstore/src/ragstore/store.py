@@ -8,7 +8,7 @@ from pathlib import Path
 
 import lancedb
 
-from .errors import EmbeddingDimensionError, StoreError
+from .errors import (EmbeddingDimensionError, RagStoreError, StoreError)
 from .records import Figure, Record
 
 TABLE = "chunks"
@@ -70,6 +70,13 @@ def open_store(store, data_dir=None) -> "Store":
             return Store(cand)
     slugs = ", ".join(_available_slugs(base)) or "(none)"
     raise StoreError(f"no store for slug '{store}' under {base}; available: {slugs}")
+
+
+def _load_lc():
+    """Lazy langchain-core import (ImportError propagates to caller)."""
+    from langchain_core.documents import Document
+    from langchain_core.retrievers import BaseRetriever
+    return Document, BaseRetriever
 
 
 def _row_to_record(row: dict) -> Record:
@@ -195,6 +202,36 @@ class Store:
         if len(out) > max_chars:
             out = out[:max_chars].rstrip() + "..."
         return out
+
+    def as_retriever(self, embedder=None, k: int = 5):
+        """LangChain retriever over this store (needs ragstore[langchain])."""
+        try:
+            Document, BaseRetriever = _load_lc()
+        except ImportError as exc:
+            raise RagStoreError(
+                "langchain-core is not installed; "
+                "pip install 'ragstore[langchain]'") from exc
+        store, embedder_ref, k_ref = self, embedder, k
+
+        class Retriever(BaseRetriever):
+            def _get_relevant_documents(self, query: str, *, run_manager=None):
+                records = store.search(query, k=k_ref, embedder=embedder_ref)
+                return [
+                    Document(
+                        page_content=rec.text,
+                        metadata={
+                            "chunk_id": rec.chunk_id,
+                            "source": rec.source,
+                            "kind": rec.kind,
+                            "heading": rec.heading,
+                            "page_start": rec.page_start,
+                            "page_end": rec.page_end,
+                        },
+                    )
+                    for rec in records
+                ]
+
+        return Retriever()
 
     def figures(self) -> list[Figure]:
         """Figure images for this store, with captions when a manifest exists.
