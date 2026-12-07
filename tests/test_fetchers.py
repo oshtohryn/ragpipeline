@@ -129,15 +129,22 @@ def test_fetch_reddit_pullpush_fallback():
         if "pullpush" in url:
             return FakeResponse(200, json_data={
                 "data": [
+                    {"id": "p0", "title": "[ Removed by moderator ]",
+                     "selftext": "", "permalink": "/r/x/comments/p0/"},
                     {"id": "p1", "title": "Archive post one",
-                     "selftext": "body one", "permalink": "/r/x/comments/p1/"},
+                     "selftext": "body one with enough content to pass "
+                                 "the trivial-post filter", 
+                     "permalink": "/r/x/comments/p1/"},
                     {"id": "p2", "title": "Archive post two",
-                     "selftext": "", "permalink": "/r/x/comments/p2/"},
+                     "selftext": "another body long enough to be kept "
+                                 "by the length filter here",
+                     "permalink": "/r/x/comments/p2/"},
                 ], "metadata": {}, "error": None})
         return FakeResponse(403, "blocked")
 
     http = FakeHTTP(routes={"https": route})
     docs = fetch_reddit("x", limit=5, http=http, delay=0)
+    # removed-by-mod post and trivial posts are filtered out
     assert len(docs) == 2
     assert docs[0].title == "Archive post one"
     assert "body one" in docs[0].text

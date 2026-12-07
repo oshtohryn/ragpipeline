@@ -80,8 +80,10 @@ def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay):
         pid = post.get("id", "")
         title = post.get("title", "")
         selftext = post.get("selftext", "") or ""
+        if title.strip().lower().startswith("[ removed"):
+            continue
         body = "\n".join(x for x in [title, selftext] if x.strip())
-        if not body.strip():
+        if len(body.strip()) < 40:  # skip link-only / trivial posts
             continue
         docs.append(Document(
             doc_id=f"reddit-{pid}",
@@ -98,9 +100,15 @@ def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay):
 def _get_json(client, url, params):
     import json as _json
     import time
+    import httpx
     last = None
     for attempt in range(3):
-        resp = client.get(url, params=params, headers={"User-Agent": _UA})
+        try:
+            resp = client.get(url, params=params, headers={"User-Agent": _UA})
+        except (httpx.TimeoutException, httpx.TransportError) as e:
+            last = f"{type(e).__name__}"
+            time.sleep(2 ** (attempt + 1))
+            continue
         if resp.status_code == 200:
             try:
                 return resp.json()
