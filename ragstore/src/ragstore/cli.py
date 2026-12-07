@@ -66,8 +66,57 @@ def _cmd_figures(args) -> int:
     return 0
 
 
+SYSTEM_PROMPT = (
+    "You answer questions about stored documents using ONLY the retrieved "
+    "context. Cite sources by [n]. If the context doesn't contain the "
+    "answer, say so."
+)
+
+DEFAULT_LLM_URL = "http://127.0.0.1:9931/v1"
+DEFAULT_LLM_MODEL = "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
+
+
 def _cmd_ask(args) -> int:
-    raise SystemExit("ask command not implemented yet")
+    store = open_store(args.book, data_dir=args.data_dir)
+    embedder = _embedder_from_args(args)
+    # retrieve once; keep records so we can print sources after answering
+    records = store.search(args.question, k=args.k, embedder=embedder)
+    context = store.context(args.question, k=args.k, embedder=embedder)
+    if not context:
+        print("no relevant context found")
+        return 0
+    llm_url = (args.llm_url or os.environ.get("RAGSTORE_LLM_URL")
+               or DEFAULT_LLM_URL).rstrip("/")
+    llm_model = (args.llm_model or os.environ.get("RAGSTORE_LLM_MODEL")
+                 or DEFAULT_LLM_MODEL)
+    body = {
+        "model": llm_model,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user",
+             "content": context + "\n\nQuestion: " + args.question},
+        ],
+        "chat_template_kwargs": {"enable_thinking": False},
+        "max_tokens": 800,
+    }
+    import httpx
+    client = _make_client()
+    try:
+        resp = client.post(f"{llm_url}/chat/completions", json=body)
+        resp.raise_for_status()
+        answer = resp.json()["choices"][0]["message"]["content"]
+    except (httpx.HTTPError, KeyError, IndexError, ValueError) as exc:
+        print(f"error: llm request failed: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        client.close()
+    print(answer)
+    print("--- sources ---")
+    for i, r in enumerate(records, 1):
+        page = (f"p{r.page_start}-{r.page_end}"
+                if r.page_start is not None else "p?")
+        print(f"[{i}] {r.chunk_id} ({r.source or '?'} | {r.kind} | {page})")
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
