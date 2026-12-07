@@ -9,12 +9,24 @@ VALID_KINDS = {"argument", "quote", "concept", "figure", "filler"}
 MAX_ATTEMPTS = 3
 
 
+def _safe_http_client():
+    """httpx client that skips SSL verification (local http endpoint)."""
+    try:
+        import httpx
+        return httpx.Client(verify=False)
+    except ImportError:
+        return None
+
+
 class LLMClient:
     def __init__(self, config: Config, transport=None):
         self.config = config
         if transport is None:
             from openai import OpenAI
-            transport = OpenAI(base_url=config.llm_url, api_key="not-needed")
+            # local llama-server is plain http; verify=False also avoids a
+            # broken Anaconda SSL cert store on this machine
+            transport = OpenAI(base_url=config.llm_url, api_key="not-needed",
+                               http_client=_safe_http_client())
         self._transport = transport
 
     def chat_json(self, system: str, user: str, max_tokens: int = 300) -> dict:
