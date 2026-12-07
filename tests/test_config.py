@@ -1,0 +1,33 @@
+import pytest
+
+from ragpipeline.config import Config, ConfigError, load_config
+
+
+def _write(tmp_path, text):
+    p = tmp_path / "config.yaml"
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_load_config_ok(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+""")
+    cfg = load_config(p)
+    assert isinstance(cfg, Config)
+    assert cfg.llm_url == "http://127.0.0.1:9931/v1"
+    assert cfg.llm_model == "some-model.gguf"
+    assert cfg.embed_model == "BAAI/bge-m3"
+    assert str(cfg.data_dir).endswith("data")
+
+
+def test_load_config_missing_key_raises(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+embed_model: BAAI/bge-m3
+""")
+    with pytest.raises(ConfigError):
+        load_config(p)

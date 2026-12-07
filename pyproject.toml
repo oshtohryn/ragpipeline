@@ -1,0 +1,20 @@
+[project]
+name = "ragpipeline"
+version = "0.1.0"
+description = "Book PDF ingestion pipeline: parse, figures, chunk, classify, embed into LanceDB"
+requires-python = ">=3.12"
+dependencies = [
+    "pymupdf",
+    "prefect",
+    "lancedb",
+    "sentence-transformers",
+    "openai",
+    "rich",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
