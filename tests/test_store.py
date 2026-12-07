@@ -97,3 +97,27 @@ def test_search_orders_by_vector_similarity_not_classification_score(tmp_path):
     store_records(chunks, cls, emb, db)
     hits = search(db, emb, "query", k=2)
     assert hits[0].summary == "low score close text"
+
+
+def test_record_carries_source_metadata(tmp_path):
+    db = tmp_path / "store.lance"
+    chunks = [_chunk(0, "aaa")]
+    cls = [_cls(0, "concept", 0.8, "some summary")]
+    store_records(chunks, cls, FakeEmbedder(), db)
+    hit = search(db, FakeEmbedder(), "some summary", k=1)[0]
+    assert hit.source == ""          # default: no source info
+    assert hit.source_url is None
+    assert hit.collected_at is None
+
+
+def test_store_records_stamps_source_meta(tmp_path):
+    db = tmp_path / "store.lance"
+    chunks = [_chunk(0, "aaa")]
+    cls = [_cls(0, "concept", 0.8, "meta summary")]
+    meta = {"source": "reddit-x", "source_url": "https://x/1",
+            "collected_at": "2026-12-07"}
+    store_records(chunks, cls, FakeEmbedder(), db, meta=meta)
+    hit = search(db, FakeEmbedder(), "meta summary", k=1)[0]
+    assert hit.source == "reddit-x"
+    assert hit.source_url == "https://x/1"
+    assert hit.collected_at == "2026-12-07"

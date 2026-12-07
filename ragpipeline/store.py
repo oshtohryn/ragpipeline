@@ -36,18 +36,21 @@ def _empty_schema(dim: int = 1024):
         ("score", pa.float64()), ("summary", pa.string()),
         ("page_start", pa.int64()), ("page_end", pa.int64()),
         ("heading", pa.string()), ("figure_id", pa.string()),
+        ("source", pa.string()), ("source_url", pa.string()),
+        ("collected_at", pa.string()),
         ("vector", ldb_vector(dim)),
     ]
     return pa.schema(fields)
 
 
 def _to_record(chunk: Chunk, cls: Classification,
-               figures: list[Figure]) -> Record:
+               figures: list[Figure], meta: dict | None = None) -> Record:
     figure_id = None
     for f in figures:
         if chunk.page_start <= f.page_no <= chunk.page_end and f.caption:
             figure_id = f.figure_id
             break
+    meta = meta or {}
     return Record(
         chunk_id=cls.chunk_id,
         book=chunk.book,
@@ -59,12 +62,17 @@ def _to_record(chunk: Chunk, cls: Classification,
         page_end=chunk.page_end,
         heading=chunk.heading,
         figure_id=figure_id,
+        source=meta.get("source", ""),
+        source_url=meta.get("source_url"),
+        collected_at=meta.get("collected_at"),
     )
 
 
 def store_records(chunks: list[Chunk], classifications: list[Classification],
                   embedder, db_path: Path,
-                  figures: list[Figure] | None = None) -> None:
+                  figures: list[Figure] | None = None,
+                  meta: dict | None = None) -> None:
+    """meta: optional {source, source_url, collected_at} stamped on records."""
     figures = figures or []
     by_id = {c.chunk_id: c for c in chunks}
     records = []
@@ -74,7 +82,7 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         chunk = by_id.get(cls.chunk_id)
         if chunk is None:
             continue
-        records.append(_to_record(chunk, cls, figures))
+        records.append(_to_record(chunk, cls, figures, meta))
     db = lancedb.connect(str(db_path))
     if not records:
         # still produce a valid (empty) table so downstream search works;

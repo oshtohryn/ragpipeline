@@ -1,0 +1,124 @@
+import json
+
+from ragpipeline.fetchers.url import fetch_url
+from ragpipeline.fetchers.reddit import fetch_reddit
+from ragpipeline.fetchers.sitemap import crawl_site
+from tests.fetchers_helpers import ARTICLE_HTML, FakeHTTP, FakeResponse
+
+
+def test_fetch_url_extracts_main_content():
+    http = FakeHTTP(routes={"https://example.com/post": FakeResponse(
+        200, ARTICLE_HTML, url="https://example.com/post")})
+    doc = fetch_url("https://example.com/post", source="example-com",
+                   http=http)
+    assert doc.title.lower().startswith("skin depth")
+    assert "37 percent" in doc.text
+    assert "menu junk" not in doc.text
+    assert "copyright junk" not in doc.text
+    assert doc.url == "https://example.com/post"
+    assert doc.source == "example-com"
+    assert doc.collected_at  # timestamp set
+
+
+def test_fetch_url_failure_raises():
+    http = FakeHTTP(default=FakeResponse(404, "nope"))
+    try:
+        fetch_url("https://example.com/missing", source="x", http=http)
+        assert False, "should raise"
+    except RuntimeError:
+        pass
+
+
+def _reddit_listing(posts):
+    return FakeResponse(200, json_data={
+        "data": {"children": [
+            {"kind": "t3", "data": p} for p in posts]}
+    })
+
+
+def _reddit_comments(post_id, comments):
+    return FakeResponse(200, json_data=[
+        {"kind": "t3", "data": {"children": [{"kind": "t1", "data": c}
+                                              for c in comments]}},
+        {"kind": "t1", "data": {"children": []}},
+    ])
+
+
+def test_fetch_reddit_builds_documents():
+    posts = [
+        {"id": "a1", "title": "Best way to learn RF?",
+         "selftext": "I want to understand transmission lines better.",
+         "permalink": "/r/EngineeringStudents/comments/a1/"},
+        {"id": "a2", "title": "How important is math for EE?",
+         "selftext": "Do I really need complex analysis?",
+         "permalink": "/r/EngineeringStudents/comments/a2/"},
+    ]
+
+    def route(url):
+        if url.endswith(".json") and "comments" not in url:
+            return _reddit_listing(posts)
+        if "a1" in url:
+            return _reddit_comments("a1", [
+                {"body": "Start with foundations: Maxwell, then transmission "
+                         "lines. Practice with simulators like QUCS.",
+                 "author": "rf_guru", "score": 42},
+                {"body": "Also buy an used nanoVNA, hands on beats theory.",
+                 "author": "practical_person", "score": 10},
+            ])
+        return _reddit_comments("a2", [
+            {"body": "Math matters but you can learn it applied.",
+             "author": "mathprof", "score": 25},
+        ])
+
+    http = FakeHTTP(routes={"https://www.reddit.com": route})
+    docs = fetch_reddit("EngineeringStudents", limit=2, http=http)
+    assert len(docs) == 2
+    assert docs[0].source == "reddit-r-engineeringstudents"
+    assert "Maxwell" in docs[0].text
+    assert "nanoVNA" in docs[0].text
+    assert docs[0].url.startswith("https://www.reddit.com/r/EngineeringStudents")
+    assert docs[0].title == "Best way to learn RF?"
+    # selftext-only posts still produce a doc
+    assert "complex analysis" in docs[1].text
+
+
+def test_crawl_site_respects_max_pages_and_sitemap():
+    sitemap = FakeResponse(200, """<?xml version="1.0"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url><loc>https://site.example/a</loc></url>
+      <url><loc>https://site.example/b</loc></url>
+      <url><loc>https://other.example/c</loc></url>
+    </urlset>""")
+    pages = {
+        "https://site.example/a": FakeResponse(200, ARTICLE_HTML),
+        "https://site.example/b": FakeResponse(200, ARTICLE_HTML.replace(
+            "Skin depth in conductors", "Another article about grounding")),
+    }
+
+    def route(url):
+        if url.endswith("sitemap.xml"):
+            return sitemap
+        if url.endswith("robots.txt"):
+            return FakeResponse(404, "")
+        return pages.get(url, FakeResponse(404, ""))
+
+    http = FakeHTTP(routes={"https": route})
+    docs = crawl_site("https://site.example/", source="site-example",
+                      max_pages=5, http=http)
+    # only same-host sitemap urls fetched
+    urls_fetched = [u for _, u in http.requests]
+    assert all("other.example" not in u for u in urls_fetched)
+    assert len(docs) == 2
+    assert all(d.source == "site-example" for d in docs)
+
+
+def test_crawl_site_max_pages_caps_requests():
+    def route(url):
+        if url.endswith("sitemap.xml") or url.endswith("robots.txt"):
+            return FakeResponse(404, "")
+        return FakeResponse(200, ARTICLE_HTML)
+
+    http = FakeHTTP(routes={"https": route})
+    docs = crawl_site("https://site.example/", source="s", max_pages=2,
+                      http=http, delay=0)
+    assert len(docs) <= 2

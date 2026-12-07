@@ -51,3 +51,26 @@ class Record:
     page_end: int
     heading: str
     figure_id: str | None
+    source: str = ""
+    source_url: str | None = None
+    collected_at: str | None = None
+
+
+@dataclass
+class Document:
+    """A fetched web/text source, ready for chunking.
+
+    `text` is the extracted main content; `url` is None for local files.
+    """
+
+    doc_id: str
+    source: str          # e.g. "reddit-r-engineeringstudents", "example-com"
+    title: str
+    text: str
+    url: str | None = None
+    collected_at: str = ""
+    images: list = None  # list[Figure] downloaded from the page
+
+    def __post_init__(self):
+        if self.images is None:
+            self.images = []
