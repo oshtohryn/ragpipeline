@@ -194,3 +194,14 @@ def test_cmd_collect_only_bogus_type_exits_nonzero(tmp_path, monkeypatch):
         cli.main(["collect", str(p), "--only", "podcast",
                   "--config", str(cfg_path)])
     assert ei.value.code == 1
+
+
+def test_build_args_delay_defaults_and_override():
+    from ragpipeline.topics import SourceSpec, build_args
+    ns = build_args(SourceSpec(type="reddit"), "c.yaml")
+    assert ns.delay == 1.0
+    ns = build_args(SourceSpec(type="reddit", params={"delay": 4.0}), "c.yaml")
+    assert ns.delay == 4.0
+    ns = build_args(SourceSpec(type="stackexchange",
+                               params={"site": "x", "tagged": "y"}), "c.yaml")
+    assert ns.delay == 1.0

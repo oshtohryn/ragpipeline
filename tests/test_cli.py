@@ -154,3 +154,48 @@ def test_build_embedder_remote_cached(monkeypatch):
     e3 = cli.build_embedder("nomic-embed", "http://other/v1", 768)
     assert e3 is not e1
     cli._EMBEDDERS.clear()
+
+
+def test_cli_ingest_reddit_delay_passed_through(tmp_path, monkeypatch):
+    from ragpipeline import __main__ as cli
+    import ragpipeline.fetchers.reddit as reddit_mod
+    import ragpipeline.flow as flow_mod
+
+    calls = {}
+
+    def fake_fetch(subreddit, **kw):
+        calls["fetch"] = kw
+        return [_doc()]
+
+    monkeypatch.setattr(reddit_mod, "fetch_reddit", fake_fetch)
+    monkeypatch.setattr(flow_mod, "run_source",
+                        lambda *a, **kw: None)
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
+
+    cfg_path = _cfg(tmp_path)
+    cli.main(["ingest-reddit", "RFEC", "--limit", "5",
+              "--delay", "3.0", "--config", str(cfg_path)])
+    assert calls["fetch"]["delay"] == 3.0
+
+
+def test_cli_ingest_stackexchange_delay_passed_through(tmp_path, monkeypatch):
+    from ragpipeline import __main__ as cli
+    import ragpipeline.fetchers.stackexchange as se_mod
+    import ragpipeline.flow as flow_mod
+
+    calls = {}
+
+    def fake_fetch(site, tagged, **kw):
+        calls["fetch"] = kw
+        return [_doc()]
+
+    monkeypatch.setattr(se_mod, "fetch_stackexchange", fake_fetch)
+    monkeypatch.setattr(flow_mod, "run_source",
+                        lambda *a, **kw: None)
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
+
+    cfg_path = _cfg(tmp_path)
+    cli.main(["ingest-stackexchange", "--site", "ham.stackexchange.com",
+              "--tagged", "antenna", "--delay", "2.5",
+              "--config", str(cfg_path)])
+    assert calls["fetch"]["delay"] == 2.5

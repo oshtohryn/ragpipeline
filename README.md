@@ -278,12 +278,13 @@ python -m ragpipeline collect topics/rf-engineer.yaml --only youtube
 
 A manifest is YAML — a topic name plus source specs. Each entry names
 only what it overrides; per-type defaults fill the rest (reddit:
-limit 25/top; crawl: 50 pages/1.5s; stackexchange: max 50; youtube:
-10 videos). Per-source failures are isolated — one bad source doesn't
-kill the run, the summary prints `N ok, M failed`, and the command
-exits 1 if anything failed. `topics/rf-engineer.yaml` is a full worked
-example (15 sources: two subreddits, three Stack Exchange tags, five
-curated URLs, an encyclopedia crawl, two YouTube channels).
+limit 25/top/1s delay; crawl: 50 pages/1.5s; stackexchange: max 50/
+1s delay; youtube: 10 videos). Per-source failures are isolated — one
+bad source doesn't kill the run, the summary prints `N ok, M failed`,
+and the command exits 1 if anything failed. `topics/rf-engineer.yaml`
+is a full worked example (15 sources: two subreddits, three Stack
+Exchange tags, five curated URLs, an encyclopedia crawl, two YouTube
+channels).
 
 ```yaml
 topic: my-topic
@@ -476,7 +477,5 @@ Observed or deliberate — not bugs, but the next upgrades:
   remote embedders; a per-store dimension check is still open.)
 - **Reddit rich fields are sparse** — PullPush provides score/flair
   the documents don't all surface yet.
-- **Per-source knobs (delays, limits) are CLI/manifest-level**, not
-  config-level.
 - **Single GPU slot** — llama-server and the embedding model contend;
   ingest and search don't run concurrently well on one card.

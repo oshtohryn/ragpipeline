@@ -102,7 +102,7 @@ def cmd_ingest_reddit(args):
     slug = f"reddit-r-{args.subreddit.lower()}"
     root = ensure_layout(Path(cfg.data_dir) / slug)
     docs = fetch_reddit(args.subreddit, limit=args.limit, sort=args.sort,
-                        bronze_root=root)
+                        delay=args.delay, bronze_root=root)
     if not docs:
         logger.warning("reddit fetch returned no usable threads")
         print("no threads fetched")
@@ -122,7 +122,7 @@ def cmd_ingest_stackexchange(args):
     docs = fetch_stackexchange(
         args.site, args.tagged,
         max_questions=args.max, min_score=args.min_score,
-        min_answer_score=args.min_answer_score,
+        min_answer_score=args.min_answer_score, delay=args.delay,
         bronze_root=root, api_key=cfg.se_api_key)
     if not docs:
         logger.warning("stackexchange fetch returned no questions "
@@ -333,6 +333,8 @@ def main(argv=None):
     pr.add_argument("--limit", type=int, default=25)
     pr.add_argument("--sort", default="top",
                     choices=["top", "hot", "new"])
+    pr.add_argument("--delay", type=float, default=1.0,
+                    help="seconds between page requests (default 1.0)")
     pr.set_defaults(func=cmd_ingest_reddit)
 
     px = sub.add_parser("ingest-stackexchange",
@@ -345,6 +347,8 @@ def main(argv=None):
     px.add_argument("--min-score", type=int, default=0, dest="min_score")
     px.add_argument("--min-answer-score", type=int, default=0,
                     dest="min_answer_score")
+    px.add_argument("--delay", type=float, default=1.0,
+                    help="seconds between API requests (default 1.0)")
     px.add_argument("--config", default="config.yaml")
     px.set_defaults(func=cmd_ingest_stackexchange)
 
