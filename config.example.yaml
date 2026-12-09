@@ -1,0 +1,73 @@
+# ============================================================================
+# ragpipeline configuration
+#
+# Copy to config.yaml and edit. Every command takes --config <path>
+# (default: config.yaml). This file is the complete reference: all keys,
+# all defaults.
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# Required keys
+# ---------------------------------------------------------------------------
+
+# LLM endpoint for the classify/summarize stage. Anything OpenAI-
+# compatible works: llama.cpp's llama-server, Ollama, LM Studio, vLLM.
+# The URL must include the /v1 suffix; the client appends
+# /chat/completions itself. No API key is required ("not-needed" is sent).
+#
+# Start llama-server.exe (llama.cpp) like this:
+#   llama-server.exe -m models/Qwen4-35B-A3B-Q4_K_M.gguf ^
+#       --host 127.0.0.1 --port 9931 --ctx-size 131072 -ngl 99
+#   -> endpoint: http://127.0.0.1:9931/v1
+# Ollama equivalent:  ollama serve        -> http://127.0.0.1:11434/v1
+# LM Studio equivalent: Developer > Start Server -> http://127.0.0.1:1234/v1
+llm_url: http://127.0.0.1:9931/v1
+
+# Model name the endpoint knows. For llama-server any non-empty string
+# works (it serves the one model you loaded); for Ollama it must match
+# `ollama list` (e.g. "qwen4:35b").
+llm_model: Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf
+
+# Sentence-transformers model used for embeddings (downloaded from the
+# HF hub on first use, cached locally). 1024-dim vectors, L2-normalized,
+# which is why cosine similarity == dot product everywhere downstream.
+# bge-m3 is multilingual and strong on technical text. Changing this
+# AFTER storing vectors requires re-ingesting (the store schema fixes
+# the vector dimension at creation time — see "Roadmap" in README.md).
+embed_model: BAAI/bge-m3
+
+# Where all per-source stores live: data/<slug>/bronze|silver|gold.
+data_dir: ./data
+
+# ---------------------------------------------------------------------------
+# Optional keys (defaults shown)
+# ---------------------------------------------------------------------------
+
+# Default search mode for `search`. true = hybrid (vector + full-text,
+# RRF-fused) on single-store queries; false = pure vector search.
+# The --hybrid CLI flag overrides this.
+search_hybrid: false
+
+# Quality filter: documents shorter than this many characters are
+# dropped before chunking (web/text sources only; book PDFs and
+# `ingest-file` are exempt). Catches "cookie banner + 3 sentences".
+min_chars: 200
+
+# Quality filter: language allowlist (ISO 639-1 codes), detected with
+# lingua. Anything not in the list is dropped.
+languages:
+  - en
+
+# Near-duplicate dedup: two records in the same batch whose embeddings
+# have cosine similarity >= this threshold — the later one is dropped
+# (exact-duplicate SHA-256 dedup always runs, threshold-independent).
+# 0.97 catches rephrased boilerplate without eating near-identical
+# legitimate content; lower it (0.95) if you see too much kept, raise
+# toward 1.0 if distinct passages start disappearing.
+dedup_near_threshold: 0.97
+
+# Stack Exchange API key (free: https://stackapi.co or register at
+# https://api.stackexchange.com/docs/keys). Anonymous access is ~300
+# requests/day; a key raises it to 10,000/day. Only needed for big
+# Stack Exchange collections.
+se_api_key: ""
