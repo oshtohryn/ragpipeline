@@ -95,6 +95,28 @@ def cmd_ingest_reddit(args):
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
 
 
+def cmd_ingest_stackexchange(args):
+    from ragpipeline.fetchers.stackexchange import (
+        fetch_stackexchange, se_slug,
+    )
+    from ragpipeline.flow import run_source
+    cfg = load_config(args.config)
+    embedder = build_embedder(cfg.embed_model)
+    slug = se_slug(args.site, args.tagged)
+    root = ensure_layout(Path(cfg.data_dir) / slug)
+    docs = fetch_stackexchange(
+        args.site, args.tagged,
+        max_questions=args.max, min_score=args.min_score,
+        min_answer_score=args.min_answer_score,
+        bronze_root=root, api_key=cfg.se_api_key)
+    if not docs:
+        logger.warning("stackexchange fetch returned no questions "
+                       "for %s tagged %s", args.site, args.tagged)
+        print("no questions fetched")
+        return
+    run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
+
+
 def cmd_ingest_file(args):
     from ragpipeline.fetchers.url import fetch_file
     from ragpipeline.flow import run_source
@@ -202,6 +224,19 @@ def main(argv=None):
     pr.add_argument("--sort", default="top",
                     choices=["top", "hot", "new"])
     pr.set_defaults(func=cmd_ingest_reddit)
+
+    px = sub.add_parser("ingest-stackexchange",
+                        help="ingest Stack Exchange questions by tag")
+    px.add_argument("--site", required=True,
+                    help="e.g. electronics.stackexchange.com")
+    px.add_argument("--tagged", required=True, help="tag name")
+    px.add_argument("--max", type=int, default=50, dest="max",
+                    help="max questions (default 50)")
+    px.add_argument("--min-score", type=int, default=0, dest="min_score")
+    px.add_argument("--min-answer-score", type=int, default=0,
+                    dest="min_answer_score")
+    px.add_argument("--config", default="config.yaml")
+    px.set_defaults(func=cmd_ingest_stackexchange)
 
     pf = sub.add_parser("ingest-file", help="ingest a local .txt/.md/.html")
     pf.add_argument("path")
