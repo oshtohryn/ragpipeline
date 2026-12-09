@@ -478,3 +478,58 @@ def test_http_embedder_empty_short_circuits():
     from ragpipeline.store import HttpEmbedder
     emb = HttpEmbedder("http://fake/v1", "m", dim=2)
     assert emb.embed([]) == []
+
+
+def _rows(db):
+    return lancedb.connect(str(db)).open_table(TABLE).to_arrow().to_pylist()
+
+
+def test_store_records_merges_by_chunk_id(tmp_path):
+    """A smaller follow-up batch must not wipe records the flaky fetch
+    didn't return — merge by chunk_id, new batch wins on overlap
+    (r/EE shrank 23 -> 3 docs this way before the fix)."""
+    db = tmp_path / "store.lance"
+    store_records([_chunk(0, "alpha"), _chunk(1, "beta"), _chunk(2, "gamma")],
+                  [_cls(0, "concept", 0.9, "a"), _cls(1, "concept", 0.9, "b"),
+                   _cls(2, "concept", 0.9, "c")],
+                  FakeEmbedder(), db)
+    # flaky re-run: only two records came back, first one refreshed
+    store_records([_chunk(0, "alpha v2"), _chunk(1, "beta")],
+                  [_cls(0, "concept", 0.9, "a2"), _cls(1, "concept", 0.9, "b")],
+                  FakeEmbedder(), db)
+    rows = {r["chunk_id"]: r for r in _rows(db)}
+    assert set(rows) == {"b-c00000", "b-c00001", "b-c00002"}
+    assert rows["b-c00000"]["text"] == "alpha v2"   # new batch wins
+    assert rows["b-c00002"]["text"] == "gamma"      # stale survivor kept
+
+
+def test_store_records_merge_off_replaces(tmp_path):
+    db = tmp_path / "store.lance"
+    store_records([_chunk(0, "a"), _chunk(1, "b")],
+                  [_cls(0, "concept", 0.9, "a"), _cls(1, "concept", 0.9, "b")],
+                  FakeEmbedder(), db)
+    store_records([_chunk(0, "a v2")],
+                  [_cls(0, "concept", 0.9, "a2")],
+                  FakeEmbedder(), db, merge=False)
+    rows = _rows(db)
+    assert len(rows) == 1
+    assert rows[0]["text"] == "a v2"
+
+
+def test_store_records_merge_survives_legacy_columns(tmp_path):
+    """Old stores written before the rich-metadata columns existed must
+    still merge in — missing fields map to defaults."""
+    db = tmp_path / "store.lance"
+    # legacy-style table: only the old columns + vector, no title/author...
+    legacy = {"chunk_id": "b-c00009", "book": "b", "text": "old text",
+              "kind": "concept", "score": 0.5, "summary": "old",
+              "page_start": 1, "page_end": 1, "heading": "",
+              "figure_id": None, "source": "s", "source_url": None,
+              "collected_at": None,
+              "vector": [0.1] * 8}
+    lancedb.connect(str(db)).create_table(TABLE, data=[legacy])
+    store_records([_chunk(0, "new")], [_cls(0, "concept", 0.9, "n")],
+                  FakeEmbedder(), db)
+    rows = {r["chunk_id"]: r for r in _rows(db)}
+    assert set(rows) == {"b-c00000", "b-c00009"}
+    assert rows["b-c00009"]["text"] == "old text"

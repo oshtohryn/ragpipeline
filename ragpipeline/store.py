@@ -174,12 +174,18 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
                   figures: list[Figure] | None = None,
                   meta: dict | None = None,
                   meta_by_chunk: dict | None = None,
-                  near_threshold: float | None = None) -> None:
+                  near_threshold: float | None = None,
+                  merge: bool = True) -> None:
     """meta: one {source, source_url, collected_at} for all records.
 
     meta_by_chunk: optional {chunk_id: meta} for per-chunk source metadata
     (web sources where one store holds many documents).
     near_threshold: within-batch near-duplicate cutoff (None = exact only).
+    merge: when an existing table is present, merge by chunk_id (this
+    batch wins on overlap, stale records the new batch didn't return
+    survive) instead of replacing the whole table — a flaky fetch that
+    returns fewer records no longer shrinks the store. merge=False
+    restores replace semantics.
     """
     figures = figures or []
     by_id = {c.chunk_id: c for c in chunks}
@@ -210,11 +216,28 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         records = [records[i] for i in keep]
         vectors = [vectors[i] for i in keep]
 
-    rows = []
-    for rec, vec in zip(records, vectors):
-        row = rec.__dict__ | {"vector": vec}
-        rows.append(row)
+    new_ids = {r.chunk_id for r in records}
+    rows = [rec.__dict__ | {"vector": vec}
+            for rec, vec in zip(records, vectors)]
 
+    if merge and db.table_exists([TABLE]):
+        # merge by chunk_id: this batch wins on overlap; old records the
+        # new batch didn't return survive (a flaky fetch no longer
+        # shrinks the store). Old rows pass through _row_to_record so
+        # tables written before the rich-metadata columns merge cleanly.
+        old_rows = db.open_table(TABLE).to_arrow().to_pylist()
+        by_id = {r["chunk_id"]: r for r in rows}
+        kept = 0
+        for old in old_rows:
+            cid = old.get("chunk_id")
+            if cid in by_id:
+                continue
+            by_id[cid] = _row_to_record(old).__dict__ | {"vector": old.get("vector")}
+            kept += 1
+        rows = [by_id[cid] for cid in sorted(by_id)]
+        if kept:
+            log.info("[store] merged %d records: %d new, %d kept from "
+                     "existing store", len(rows), len(rows) - kept, kept)
     if db.table_exists([TABLE]):
         db.drop_table(TABLE)
     table = db.create_table(TABLE, data=rows)
