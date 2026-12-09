@@ -242,3 +242,36 @@ def test_get_json_retries_on_5xx(monkeypatch):
     out = reddit_mod._get_json(http, "https://api.pullpush.io/x", {})
     assert out == {"data": [{"id": "x"}]}
     assert len(calls) == 3
+
+
+def test_fetch_reddit_pullpush_merge_retries(monkeypatch):
+    # PullPush replicas return wildly varying page sizes per request
+    # (10 vs 50 vs 100, verified live) — fetch must merge batches by id
+    # across attempts until `limit` posts are collected
+    from ragpipeline.fetchers import reddit as reddit_mod
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    def post(pid):
+        return {"id": pid, "title": f"Thread about RF matching networks {pid}",
+                "selftext": "Some substantive discussion of S-parameters "
+                            "and matching networks in amplifier design.",
+                "permalink": f"/r/test/{pid}", "score": 10}
+
+    batches = [[post("a"), post("b")], [post("b"), post("c")],
+               [post("c"), post("d")]]
+    calls = []
+
+    def route(url):
+        calls.append(url)
+        batch = batches[min(len(calls) - 1, len(batches) - 1)]
+        return FakeResponse(200, json_data={"data": batch})
+
+    http = FakeHTTP(routes={"https": route})
+    docs = reddit_mod.fetch_reddit(
+        "test", limit=4, http=http, delay=0,
+        # skip the official-API path: make it fail fast
+    ) if False else reddit_mod._fetch_reddit_pullpush(http, "test", 4,
+                                                      "top", "reddit-r-test",
+                                                      0)
+    ids = [d.doc_id for d in docs]
+    assert ids == ["reddit-a", "reddit-b", "reddit-c", "reddit-d"]

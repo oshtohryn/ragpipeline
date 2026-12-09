@@ -94,22 +94,38 @@ def _fetch_reddit_official(client, subreddit, limit, sort, source, delay,
 
 def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay,
                            bronze_root=None):
-    """PullPush archive: posts only (no comment trees)."""
+    """PullPush archive: posts only (no comment trees).
+
+    PullPush replicas return wildly varying page sizes per request
+    (10 vs 50 vs 100 for the same query, verified live 2026-12-09),
+    so batches are merged by post id across attempts until `limit`
+    posts are collected or attempts run out.
+    """
     import time
     sort_type = "score" if sort == "top" else sort
     url = (f"{PULLPUSH_BASE}/reddit/search/submission/"
            f"?subreddit={subreddit}&size={min(limit, 100)}"
            f"&sort=desc&sort_type={sort_type}")
-    # PullPush is slow; the default 60s timeout truncates/fails large
-    # queries (verified live: 50 docs at timeout=180, flaky at 60)
-    resp = _get_json(client, url, {}, timeout=180.0)
+    merged: dict = {}
+    for attempt in range(5):
+        # PullPush is slow; 180s beats the default 60s client timeout
+        resp = _get_json(client, url, {}, timeout=180.0)
+        batch = resp.get("data", []) or []
+        for p in batch:
+            pid = p.get("id")
+            if pid and pid not in merged:
+                merged[pid] = p
+        if len(merged) >= limit or not batch:
+            break
+        time.sleep(2)
+    resp = {"data": list(merged.values())[:limit]}
     if bronze_root is not None:
         from ragpipeline.medallion import bronze_path
         import json as _json
         bronze_path(bronze_root, "pullpush-listing",
                     f"r-{subreddit}-{sort}", _json.dumps(resp))
     docs = []
-    posts = resp.get("data", [])[:limit]
+    posts = resp.get("data", [])
     try:
         from tqdm import tqdm
         bar = tqdm(posts, desc=f"reddit r/{subreddit} (pullpush)",
