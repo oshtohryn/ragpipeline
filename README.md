@@ -429,12 +429,16 @@ python scripts/eval_retrieval.py en-wikipedia-org --k 8 --fail-under 0.5
 ```
 
 Stale chunk_ids (after a re-ingest) score as misses with a warning —
-never a crash. Three eval files ship with the repo.
+never a crash. Three eval files ship with the repo, and
+`tests/test_eval.py` runs the whole harness (metrics, stale-reference
+handling, `main()` report + exit code) against a fake-embedder store on
+every pytest run, so a regression in `search_hybrid` or the harness
+fails CI without needing a model or a corpus.
 
 ## Tests & repo hygiene
 
 ```bash
-.venv/Scripts/python -m pytest tests/ -q    # 172 tests, no network/LLM needed
+.venv/Scripts/python -m pytest tests/ -q    # 194 tests, no network/LLM needed
 ```
 
 Tests use fake HTTP transports and fake embedders throughout — the

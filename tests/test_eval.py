@@ -64,3 +64,39 @@ def test_evaluate_missing_chunk_ids_are_misses(tmp_path):
     res = ev.evaluate(db_path, FakeEmbedder(), questions, k=1)
     assert res["hit@1"] == 0.0
     assert res["mrr"] == 0.0
+
+
+def test_eval_main_end_to_end(tmp_path, monkeypatch, capsys):
+    """main() with a temp config, eval file, and fake embedder: runs,
+    prints the report, exits 0 at fail-under 0 — the harness itself is
+    covered by CI without a model or corpus."""
+    from ragpipeline import __main__ as cli
+    from tests.test_store import FakeEmbedder, _chunk, _cls
+    from ragpipeline.store import store_records
+
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: FakeEmbedder())
+    slug_dir = tmp_path / "data" / "mini"
+    (slug_dir / "gold").mkdir(parents=True)
+    db_path = tmp_path / "store.lance"
+    chunks = [_chunk(0, "skin depth describes current crowding near the surface"),
+              _chunk(1, "resistance rises with frequency in conductors")]
+    store_records(chunks,
+                  [_cls(0, "concept", 0.4, "skin depth"),
+                   _cls(1, "argument", 0.3, "resistance")],
+                  FakeEmbedder(), db_path)
+    db_path.rename(slug_dir / "gold" / "store.lance")
+
+    evals_dir = tmp_path / "evals"
+    evals_dir.mkdir()
+    (evals_dir / "mini.jsonl").write_text(
+        '{"q": "skin depth", "relevant": ["b-c00000"]}\n', encoding="utf-8")
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
+        f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+
+    rc = ev.main(["mini", "--config", str(cfg_path), "--fail-under", "0.0",
+                  "--evals-dir", str(evals_dir)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "hit@1" in out and "mrr" in out and "mode:" in out
