@@ -266,7 +266,8 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             db = gold_store_path(root)
             logger.info("[store] embedding + writing %s", db)
             store_records(chunks, cls, embedder, db,
-                          meta_by_chunk=meta_by_chunk)
+                          meta_by_chunk=meta_by_chunk,
+                          near_threshold=config.dedup_near_threshold)
             save_stage(root, "done", {"chunks": len(chunks),
                                       "documents": len(documents)})
             logger.info("[store] done: %d chunks from %d documents",

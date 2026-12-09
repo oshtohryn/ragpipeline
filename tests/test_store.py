@@ -7,8 +7,8 @@ from lancedb.schema import vector as ldb_vector
 
 from ragpipeline.models import Chunk, Classification, Record
 from ragpipeline.store import (
-    TABLE, Embedder, _build_where, _row_to_record, format_context,
-    search, search_hybrid, store_records,
+    TABLE, Embedder, _build_where, _row_to_record, dedup_records,
+    format_context, search, search_hybrid, store_records,
 )
 
 
@@ -365,3 +365,47 @@ def test_filter_by_author(tmp_path):
                       filters={"author": "alice"})) == 1
     assert search(db, FakeEmbedder(), "rf", k=5,
                   filters={"author": "carol"}) == []
+
+
+def _recs(texts):
+    return [_rec(i, text=t) for i, t in enumerate(texts)]
+
+
+def test_dedup_exact_duplicate_keeps_first():
+    recs = _recs(["same body", "same body"])
+    kept = dedup_records(recs, [[1.0] * 8, [1.0] * 8])
+    assert kept == [0]
+
+
+def test_dedup_near_duplicate_keeps_first():
+    recs = _recs(["first body", "second body"])
+    v0 = [1.0] + [0.0] * 7
+    v1 = [0.999, 0.01, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]  # dot ~0.9999
+    assert dedup_records(recs, [v0, v1], near_threshold=0.97) == [0]
+
+
+def test_dedup_orthogonal_keeps_both():
+    recs = _recs(["alpha body", "beta body"])
+    v0 = [1.0] + [0.0] * 7
+    v1 = [0.0, 1.0] + [0.0] * 6
+    assert dedup_records(recs, [v0, v1], near_threshold=0.97) == [0, 1]
+
+
+def test_dedup_none_threshold_exact_only():
+    recs = _recs(["first body", "second body"])
+    v = [1.0] + [0.0] * 7
+    assert dedup_records(recs, [v, v], near_threshold=None) == [0, 1]
+
+
+def test_store_records_near_threshold_drops(tmp_path):
+    db = tmp_path / "store.lance"
+    chunks = [_chunk(0, "aaa"), _chunk(1, "bbb")]
+    cls = [_cls(0, "concept", 0.8, "near dup one"),
+           _cls(1, "concept", 0.8, "near dup one")]  # same summary prefix
+    emb = DictEmbedder({"near dup one": [1.0] + [0.0] * 7,
+                        "near dup t": [0.999, 0.01] + [0.0] * 6})
+    store_records(chunks, cls, emb, db,
+                  meta={"source": "s"}, near_threshold=0.97)
+    import lancedb
+    t = lancedb.connect(str(db)).open_table(TABLE)
+    assert t.count_rows() == 1

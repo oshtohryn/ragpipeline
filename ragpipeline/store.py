@@ -9,6 +9,7 @@ from lancedb.index import FTS
 from lancedb.schema import vector as ldb_vector
 
 from ragpipeline.models import Chunk, Classification, Figure, Record
+from ragpipeline.quality import content_hash
 
 TABLE = "chunks"
 log = logging.getLogger(__name__)
@@ -87,15 +88,51 @@ def _to_record(chunk: Chunk, cls: Classification,
     )
 
 
+def dedup_records(records: list[Record], vectors: list[list[float]],
+                  near_threshold: float | None = None) -> list[int]:
+    """Indices of records to keep, order preserved.
+
+    Exact pass: first record wins per content_hash(r.text). Near pass
+    (when near_threshold is set): a candidate is dropped when its vector
+    has dot product >= threshold with an already-kept vector (vectors are
+    Embedder-normalized, so dot == cosine). Greedy, within one batch —
+    store_records replaces the whole table on re-ingest, so cross-run
+    duplicates cannot accumulate.
+    """
+    kept: list[int] = []
+    seen: set[str] = set()
+    for i, (rec, vec) in enumerate(zip(records, vectors)):
+        h = content_hash(rec.text)
+        if h in seen:
+            log.info("[dedup] exact duplicate dropped: %s", rec.chunk_id)
+            continue
+        if near_threshold is not None:
+            match = None
+            for j in kept:
+                dot = sum(a * b for a, b in zip(vec, vectors[j]))
+                if dot >= near_threshold:
+                    match = records[j].chunk_id
+                    break
+            if match is not None:
+                log.info("[dedup] near duplicate %s of %s dropped",
+                         rec.chunk_id, match)
+                continue
+        seen.add(h)
+        kept.append(i)
+    return kept
+
+
 def store_records(chunks: list[Chunk], classifications: list[Classification],
                   embedder, db_path: Path,
                   figures: list[Figure] | None = None,
                   meta: dict | None = None,
-                  meta_by_chunk: dict | None = None) -> None:
+                  meta_by_chunk: dict | None = None,
+                  near_threshold: float | None = None) -> None:
     """meta: one {source, source_url, collected_at} for all records.
 
     meta_by_chunk: optional {chunk_id: meta} for per-chunk source metadata
     (web sources where one store holds many documents).
+    near_threshold: within-batch near-duplicate cutoff (None = exact only).
     """
     figures = figures or []
     by_id = {c.chunk_id: c for c in chunks}
@@ -119,6 +156,11 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
 
     texts = [r.summary + "\n" + r.text[:500] for r in records]
     vectors = embedder.embed(texts)
+
+    if len(records) > 1:
+        keep = dedup_records(records, vectors, near_threshold)
+        records = [records[i] for i in keep]
+        vectors = [vectors[i] for i in keep]
 
     rows = []
     for rec, vec in zip(records, vectors):
