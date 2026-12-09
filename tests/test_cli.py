@@ -122,3 +122,20 @@ def test_cli_ingest_youtube_requires_target(tmp_path):
     with pytest.raises(SystemExit) as ei:
         cli.main(["ingest-youtube", "--config", str(cfg_path)])
     assert ei.value.code != 0
+
+
+def test_build_embedder_cached_and_warm(monkeypatch):
+    # collect warms the model once — with a per-model cache, every
+    # source command reuses the same (already loaded) instance
+    from ragpipeline import __main__ as cli
+    from ragpipeline.store import Embedder
+
+    loaded = []
+    monkeypatch.setattr(Embedder, "_load",
+                        lambda self: loaded.append(self.model_name)
+                        or object())
+    e1 = cli.build_embedder("m1")
+    e2 = cli.build_embedder("m1")
+    assert e1 is e2 and loaded == []
+    e1.warm()
+    assert loaded == ["m1"]

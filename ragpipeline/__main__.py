@@ -20,8 +20,15 @@ from ragpipeline.store import Embedder, format_context, search, search_hybrid
 logger = setup_logging(Path("ragpipeline.log"))
 
 
+_EMBEDDERS: dict[str, "Embedder"] = {}
+
+
 def build_embedder(model_name: str):
-    return Embedder(model_name)
+    """Cached per model name: collect runs many sources and each would
+    otherwise reload the sentence-transformers model."""
+    if model_name not in _EMBEDDERS:
+        _EMBEDDERS[model_name] = Embedder(model_name)
+    return _EMBEDDERS[model_name]
 
 
 def _source_slug(url: str) -> str:
@@ -168,7 +175,7 @@ def cmd_collect(args):
     sink the rest."""
     from ragpipeline.topics import build_args, load_topic
     cfg = load_config(args.config)
-    build_embedder(cfg.embed_model)  # warm the model once
+    build_embedder(cfg.embed_model).warm()  # load the model once
     topic = load_topic(args.manifest)
     dispatch = {
         "reddit": cmd_ingest_reddit,

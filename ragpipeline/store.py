@@ -31,6 +31,10 @@ class Embedder:
             self._model = SentenceTransformer(self.model_name)
         return self._model
 
+    def warm(self):
+        """Force the model load now (batch runs warm it once up front)."""
+        self._load()
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         model = self._load()
         vecs = model.encode(texts, normalize_embeddings=True)
