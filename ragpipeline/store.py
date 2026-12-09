@@ -375,3 +375,30 @@ def search_hybrid(db_path: Path, embedder, query: str, k: int = 8,
             q2 = q2.where(where)
         rows = q2.to_list()
     return [_row_to_record(r) for r in rows]
+
+
+_RERANKERS: dict[str, "object"] = {}
+
+
+def build_reranker(model: str):
+    """Lazy cross-encoder for search reranking, cached per model name.
+    Only imported when a rerank_model is configured, so plain searches
+    never pay the sentence-transformers import."""
+    if model not in _RERANKERS:
+        from sentence_transformers import CrossEncoder
+        _RERANKERS[model] = CrossEncoder(model)
+    return _RERANKERS[model]
+
+
+def rerank(query: str, records: list[Record], reranker) -> list[Record]:
+    """Reorder records by cross-encoder relevance to the query.
+
+    Scores (query, summary+text) pairs; stable sort keeps vector order
+    among ties. Returns a new list; empty in, empty out.
+    """
+    if not records:
+        return []
+    pairs = [(query, r.summary + "\n" + r.text[:500]) for r in records]
+    scores = list(reranker.predict(pairs))
+    order = sorted(range(len(records)), key=lambda i: -scores[i])
+    return [records[i] for i in order]

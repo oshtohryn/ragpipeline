@@ -45,6 +45,11 @@ embed_model: BAAI/bge-m3
 # embed_model: nomic-embed-text
 # embed_dim: 768
 
+# Optional cross-encoder reranker: `search` fetches 3x the candidate
+# pool, then reorders by true (query, chunk) relevance. Costs a model
+# download + per-query scoring pass; worth it for --all and hard queries.
+# rerank_model: BAAI/bge-reranker-base
+
 # Where all per-source stores live: data/<slug>/bronze|silver|gold.
 data_dir: ./data
 

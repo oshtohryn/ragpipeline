@@ -171,6 +171,7 @@ Optional (defaults):
 | `se_api_key` | `""` | Stack Exchange key (anonymous ≈ 300 req/day) |
 | `embed_url` | `""` | remote embeddings endpoint — set it to skip torch entirely |
 | `embed_dim` | `1024` | vector width for a *remote* embedder (e.g. 768 for nomic-embed-text) |
+| `rerank_model` | `""` | cross-encoder for search reranking (e.g. `BAAI/bge-reranker-base`) |
 
 ```yaml
 llm_url: http://127.0.0.1:9931/v1
@@ -328,6 +329,10 @@ python -m ragpipeline search "your query" --book <slug> \
   `kind`, `source`, `book`, `heading`, `author`.
 - `--hybrid` is single-store only — fusion scores aren't comparable
   across stores, so `--all` stays distance-ranked vector search.
+- Set `rerank_model` in the config to cross-encoder reranking: search
+  fetches a 3× candidate pool, then reorders by true (query, chunk)
+  relevance before trimming to `--k`. Works for `--all` and
+  `--format-context` too.
 - Output per hit: kind + classification score, page range, source,
   collection time, then `title — author — posted_at` when present,
   the summary, and the URL.
@@ -466,16 +471,11 @@ docs/superpowers/       design doc + implementation plan
 
 Observed or deliberate — not bugs, but the next upgrades:
 
-- **Re-ingest replaces the whole store.** A flaky PullPush run can
-  shrink a store (23 → 3 docs observed). Upgrade: merge-on-ingest or
-  keep-the-best-batch semantics.
 - **Vector dimension is fixed at 1024** (bge-m3) at table creation;
   switching embedding models requires re-ingest. (`embed_dim` covers
   remote embedders; a per-store dimension check is still open.)
 - **No cross-store dedup** — the same article crawled twice lands in
   two stores.
-- **No reranker** — a cross-encoder pass (e.g. bge-reranker) over the
-  top-k would sharpen `--all` results.
 - **FTS indexes aren't built automatically** — hybrid search needs one
   per store (legacy stores fall back to vector); `ragstore` can build
   them, or `store_records` could always create one.

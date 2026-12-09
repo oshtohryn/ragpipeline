@@ -533,3 +533,45 @@ def test_store_records_merge_survives_legacy_columns(tmp_path):
     rows = {r["chunk_id"]: r for r in _rows(db)}
     assert set(rows) == {"b-c00000", "b-c00009"}
     assert rows["b-c00009"]["text"] == "old text"
+
+
+class FakeReranker:
+    """Cross-encoder stand-in: scores 1.0 when the query word appears
+    in the pair text, 0.0 otherwise."""
+
+    def predict(self, pairs):
+        return [1.0 if "antenna" in p[1] else 0.0 for p in pairs]
+
+
+def test_rerank_orders_by_cross_encoder_score():
+    from ragpipeline.store import rerank
+    a = _rec(0, text="transmission lines and stubs")
+    b = _rec(1, text="the antenna feedpoint impedance")
+    assert rerank("feedpoint", [a, b], FakeReranker()) == [b, a]
+
+
+def test_rerank_empty_and_single():
+    from ragpipeline.store import rerank
+    assert rerank("q", [], FakeReranker()) == []
+    one = _rec(0)
+    assert rerank("q", [one], FakeReranker()) == [one]
+
+
+def test_build_reranker_cached(monkeypatch):
+    import sys
+    import types
+    from ragpipeline import store as store_mod
+    store_mod._RERANKERS.clear()
+    made = []
+
+    class FakeCE:
+        def __init__(self, name):
+            made.append(name)
+
+    fake_st = types.ModuleType("sentence_transformers")
+    fake_st.CrossEncoder = FakeCE
+    monkeypatch.setitem(sys.modules, "sentence_transformers", fake_st)
+    r1 = store_mod.build_reranker("BAAI/bge-reranker")
+    r2 = store_mod.build_reranker("BAAI/bge-reranker")
+    assert r1 is r2 and made == ["BAAI/bge-reranker"]
+    store_mod._RERANKERS.clear()

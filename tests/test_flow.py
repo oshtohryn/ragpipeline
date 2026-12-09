@@ -447,3 +447,69 @@ def test_cli_search_prints_title_and_author(tmp_path, monkeypatch, capsys):
     assert "How to read a smith chart?" in out
     assert "carol" in out
     assert "2024-03-01" in out
+
+
+def test_cli_search_rerank_model_reorders(tmp_path, monkeypatch, capsys):
+    """With rerank_model configured, search fetches a wider pool and
+    reorders by cross-encoder score — the antenna doc ranks behind the
+    stub doc by pure vector distance, but the reranker promotes it."""
+    import hashlib
+    import math
+
+    from ragpipeline import __main__ as cli
+    import ragpipeline.flow as flow_mod
+    import ragpipeline.store as store_mod
+    from ragpipeline.models import Document
+
+    class NormFakeEmbedder:
+        """Like FakeEmbedder but L2-normalized, so unnormalized dot
+        products between unrelated texts can't trip near-dedup."""
+        model_name = "fake"
+        vector_dim = 8
+
+        def embed(self, texts):
+            out = []
+            for t in texts:
+                h = hashlib.sha1(t.encode()).digest()
+                v = [b / 255.0 for b in h[:8]]
+                n = math.sqrt(sum(x * x for x in v))
+                out.append([x / n for x in v])
+            return out
+
+    emb = NormFakeEmbedder()
+    monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: emb)
+
+    class FakeReranker:
+        def predict(self, pairs):
+            return [1.0 if "antenna" in p[1] else 0.0 for p in pairs]
+
+    monkeypatch.setattr(store_mod, "build_reranker",
+                        lambda name: FakeReranker())
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
+        f"data_dir: {tmp_path / 'data'}\nrerank_model: fake-reranker\n",
+        encoding="utf-8")
+    doc_a = Document(
+        doc_id="d1", source="s", title="feedpoint matching",
+        text="the antenna feedpoint impedance varies wildly along the coax; "
+             "a good match at the transmitter end says nothing about what "
+             "the antenna sees once the line length approaches a quarter "
+             "wavelength, so always measure at the feedpoint itself with an "
+             "analyzer before trusting any match.",
+        url="https://example.com/a", collected_at="2026-12-09")
+    doc_b = Document(
+        doc_id="d2", source="s", title="stubs",
+        text="transmission line stubs and harmonics on the board; short "
+             "open stubs act as RF chokes at their quarter-wave frequency, "
+             "and a stub that looks like a capacitor at 2 GHz becomes an "
+             "inductor by 3 GHz, which is why broadband designs avoid "
+             "relying on single stubs.",
+        url="https://example.com/b", collected_at="2026-12-09")
+    flow_mod.run_source([doc_a, doc_b], _config(tmp_path),
+                        tmp_path / "data", "s", client=FakeClient(),
+                        embedder=emb)
+    cli.main(["search", "feedpoint", "--config", str(cfg_path), "--book", "s"])
+    out = capsys.readouterr().out
+    assert out.index("feedpoint matching") < out.index("stubs")

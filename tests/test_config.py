@@ -109,3 +109,21 @@ embed_dim: 768
     cfg = load_config(p)
     assert cfg.embed_url == "http://127.0.0.1:11434/v1"
     assert cfg.embed_dim == 768
+
+
+def test_rerank_model_default_and_key(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+""")
+    assert load_config(p).rerank_model == ""
+    p2 = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+rerank_model: BAAI/bge-reranker-base
+""")
+    assert load_config(p2).rerank_model == "BAAI/bge-reranker-base"

@@ -28,6 +28,9 @@ class Config:
     # embedders (local Embedder declares vector_dim on the class).
     embed_url: str = ""
     embed_dim: int = 1024
+    # optional cross-encoder for search reranking (e.g.
+    # BAAI/bge-reranker-base); empty disables reranking
+    rerank_model: str = ""
 
 
 def load_config(path: str | Path) -> Config:
@@ -49,4 +52,5 @@ def load_config(path: str | Path) -> Config:
         se_api_key=str(raw.get("se_api_key", "") or ""),
         embed_url=str(raw.get("embed_url", "") or ""),
         embed_dim=int(raw.get("embed_dim", 1024) or 1024),
+        rerank_model=str(raw.get("rerank_model", "") or ""),
     )

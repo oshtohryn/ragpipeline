@@ -218,10 +218,22 @@ def cmd_collect(args):
         sys.exit(1)
 
 
+def _rerank_records(cfg, query, hits):
+    """Normalize (distance, Record)/Record hits to records, reordered by
+    the cross-encoder when rerank_model is configured."""
+    records = [item[1] if isinstance(item, tuple) else item for item in hits]
+    if cfg.rerank_model and records:
+        from ragpipeline.store import build_reranker, rerank
+        records = rerank(query, records, build_reranker(cfg.rerank_model))
+    return records
+
+
 def cmd_search(args):
     cfg = load_config(args.config)
     embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     data_dir = Path(cfg.data_dir)
+    # reranking needs a wider candidate pool than the final k
+    pool = args.k * 3 if cfg.rerank_model else args.k
     filters = {}
     if args.kind:
         filters["kind"] = args.kind
@@ -242,36 +254,34 @@ def cmd_search(args):
         hits = []
         for db in stores:
             try:
-                hits.extend(search(db, embedder, args.query, k=args.k,
+                hits.extend(search(db, embedder, args.query, k=pool,
                                    with_distance=True, filters=filters or None))
             except Exception as e:  # one corrupt store must not kill search
                 logger.warning("skipping store %s: %s", db, e)
         # rank across stores by vector distance (lower = more relevant);
         # classification score is metadata, not query relevance
         hits.sort(key=lambda dr: dr[0] if dr[0] is not None else 9e9)
-        hits = [(d, r) for d, r in hits[: args.k]]
+        hits = hits[:pool]
     else:
         db = data_dir / args.book / "gold" / "store.lance"
         if not db.exists():
             # legacy layout fallback
             db = data_dir / args.book / "store.lance"
         if hybrid:
-            hits = search_hybrid(db, embedder, args.query, k=args.k,
+            hits = search_hybrid(db, embedder, args.query, k=pool,
                                  filters=filters or None)
         else:
-            hits = search(db, embedder, args.query, k=args.k,
+            hits = search(db, embedder, args.query, k=pool,
                           filters=filters or None)
 
     if not hits:
         print("no results")
         return
+    records = _rerank_records(cfg, args.query, hits)[: args.k]
     if args.format_context:
-        records = [item[1] if isinstance(item, tuple) else item for item in hits]
         print(format_context(records))
         return
-    for item in hits:
-        # --all yields (distance, Record); single-store yields Record
-        h = item[1] if isinstance(item, tuple) else item
+    for h in records:
         fig = f" [fig:{h.figure_id}]" if h.figure_id else ""
         src = f" ({h.source})" if h.source else ""
         when = f" @{h.collected_at}" if h.collected_at else ""
