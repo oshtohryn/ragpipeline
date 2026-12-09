@@ -31,7 +31,7 @@ def test_cli_ingest_stackexchange(tmp_path, monkeypatch):
 
     monkeypatch.setattr(se_mod, "fetch_stackexchange", fake_fetch)
     monkeypatch.setattr(flow_mod, "run_source", fake_run_source)
-    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
 
     cfg_path = _cfg(tmp_path, extra="se_api_key: abc123\n")
     cli.main(["ingest-stackexchange",
@@ -65,7 +65,7 @@ def test_cli_ingest_stackexchange_no_docs(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(flow_mod, "run_source",
                         lambda *a, **kw: (_ for _ in ()).throw(
                             AssertionError("run_source should not run")))
-    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
 
     cfg_path = _cfg(tmp_path)
     cli.main(["ingest-stackexchange",
@@ -84,7 +84,7 @@ def test_cli_ingest_youtube_channel(tmp_path, monkeypatch):
     monkeypatch.setattr(flow_mod, "run_source",
                         lambda docs, cfg, data_dir, slug, **kw:
                         calls.update(run=(slug, len(docs))))
-    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
 
     cfg_path = _cfg(tmp_path)
     cli.main(["ingest-youtube", "--channel", "@w2ae",
@@ -106,7 +106,7 @@ def test_cli_ingest_youtube_url_slug(tmp_path, monkeypatch):
     monkeypatch.setattr(flow_mod, "run_source",
                         lambda docs, cfg, data_dir, slug, **kw:
                         calls.update(run=(slug, len(docs))))
-    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
 
     cfg_path = _cfg(tmp_path)
     cli.main(["ingest-youtube",
@@ -139,3 +139,18 @@ def test_build_embedder_cached_and_warm(monkeypatch):
     assert e1 is e2 and loaded == []
     e1.warm()
     assert loaded == ["m1"]
+
+
+def test_build_embedder_remote_cached(monkeypatch):
+    from ragpipeline import __main__ as cli
+    cli._EMBEDDERS.clear()
+    e1 = cli.build_embedder("nomic-embed", "http://fake/v1", 768)
+    e2 = cli.build_embedder("nomic-embed", "http://fake/v1", 768)
+    from ragpipeline.store import HttpEmbedder
+    assert isinstance(e1, HttpEmbedder)
+    assert e1.vector_dim == 768
+    assert e1 is e2
+    # different url -> different instance even for the same model name
+    e3 = cli.build_embedder("nomic-embed", "http://other/v1", 768)
+    assert e3 is not e1
+    cli._EMBEDDERS.clear()

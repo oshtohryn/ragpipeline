@@ -22,6 +22,12 @@ class Config:
     languages: list[str] = field(default_factory=lambda: ["en"])
     dedup_near_threshold: float = 0.97
     se_api_key: str = ""
+    # remote embeddings: when embed_url is set, the pipeline uses an
+    # OpenAI-compatible /embeddings endpoint instead of downloading a
+    # sentence-transformers model. embed_dim only applies to remote
+    # embedders (local Embedder declares vector_dim on the class).
+    embed_url: str = ""
+    embed_dim: int = 1024
 
 
 def load_config(path: str | Path) -> Config:
@@ -41,4 +47,6 @@ def load_config(path: str | Path) -> Config:
         languages=list(raw.get("languages", ["en"])),
         dedup_near_threshold=float(raw.get("dedup_near_threshold", 0.97)),
         se_api_key=str(raw.get("se_api_key", "") or ""),
+        embed_url=str(raw.get("embed_url", "") or ""),
+        embed_dim=int(raw.get("embed_dim", 1024) or 1024),
     )

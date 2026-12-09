@@ -431,3 +431,50 @@ def test_empty_batch_dim_from_vector_dim_attribute(tmp_path):
     schema = lancedb.connect(str(db)).open_table(TABLE).schema
     vec_type = schema.field("vector").type
     assert getattr(vec_type, "list_size", None) == 8
+
+
+def test_http_embedder_posts_and_parses():
+    import json
+    seen = {}
+
+    def handler(request):
+        seen["url"] = str(request.url)
+        seen["body"] = json.loads(request.content)
+        return httpx_response()
+
+    from ragpipeline.store import HttpEmbedder
+    import httpx
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    emb = HttpEmbedder("http://fake/v1/", "nomic-embed", dim=2, client=client)
+    vecs = emb.embed(["a", "b"])
+    assert seen["url"] == "http://fake/v1/embeddings"
+    assert seen["body"] == {"model": "nomic-embed", "input": ["a", "b"]}
+    assert vecs == [[0.1, 0.2], [0.3, 0.4]]
+    assert emb.vector_dim == 2
+
+
+def httpx_response():
+    import httpx
+    return httpx.Response(200, json={"data": [
+        {"index": 0, "embedding": [0.1, 0.2]},
+        {"index": 1, "embedding": [0.3, 0.4]}]})
+
+
+def test_http_embedder_sorts_by_index():
+    import httpx
+    from ragpipeline.store import HttpEmbedder
+
+    def handler(request):
+        return httpx.Response(200, json={"data": [
+            {"index": 1, "embedding": [0.3, 0.4]},
+            {"index": 0, "embedding": [0.1, 0.2]}]})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    emb = HttpEmbedder("http://fake/v1", "m", dim=2, client=client)
+    assert emb.embed(["a", "b"]) == [[0.1, 0.2], [0.3, 0.4]]
+
+
+def test_http_embedder_empty_short_circuits():
+    from ragpipeline.store import HttpEmbedder
+    emb = HttpEmbedder("http://fake/v1", "m", dim=2)
+    assert emb.embed([]) == []

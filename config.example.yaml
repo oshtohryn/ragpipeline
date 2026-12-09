@@ -36,6 +36,15 @@ llm_model: Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf
 # the vector dimension at creation time — see "Roadmap" in README.md).
 embed_model: BAAI/bge-m3
 
+# Optional remote embeddings: when embed_url is set, the pipeline
+# embeds via an OpenAI-compatible /embeddings endpoint (llama-server,
+# Ollama, vLLM…) instead of downloading a sentence-transformers model —
+# ingest then needs no torch. embed_dim declares the vector width (only
+# used for remote embedders; the local Embedder knows bge-m3 = 1024).
+# embed_url: http://127.0.0.1:11434/v1
+# embed_model: nomic-embed-text
+# embed_dim: 768
+
 # Where all per-source stores live: data/<slug>/bronze|silver|gold.
 data_dir: ./data
 

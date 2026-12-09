@@ -83,3 +83,29 @@ se_api_key: abc123
     assert cfg.languages == ["en", "de"]
     assert cfg.dedup_near_threshold == 0.9
     assert cfg.se_api_key == "abc123"
+
+
+def test_embed_defaults(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+""")
+    cfg = load_config(p)
+    assert cfg.embed_url == ""
+    assert cfg.embed_dim == 1024
+
+
+def test_embed_keys_read(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: nomic-embed-text
+data_dir: ./data
+embed_url: http://127.0.0.1:11434/v1
+embed_dim: 768
+""")
+    cfg = load_config(p)
+    assert cfg.embed_url == "http://127.0.0.1:11434/v1"
+    assert cfg.embed_dim == 768

@@ -23,12 +23,20 @@ logger = setup_logging(Path("ragpipeline.log"))
 _EMBEDDERS: dict[str, "Embedder"] = {}
 
 
-def build_embedder(model_name: str):
-    """Cached per model name: collect runs many sources and each would
-    otherwise reload the sentence-transformers model."""
-    if model_name not in _EMBEDDERS:
-        _EMBEDDERS[model_name] = Embedder(model_name)
-    return _EMBEDDERS[model_name]
+def build_embedder(model_name: str, embed_url: str = "",
+                   embed_dim: int = 1024):
+    """Cached per (model, endpoint): collect runs many sources and each
+    would otherwise reload the model. embed_url set -> remote HTTP
+    embedder (no torch needed); empty -> local sentence-transformers."""
+    from ragpipeline.store import HttpEmbedder
+    key = (model_name, embed_url)
+    if key not in _EMBEDDERS:
+        if embed_url:
+            _EMBEDDERS[key] = HttpEmbedder(embed_url, model_name,
+                                           dim=embed_dim)
+        else:
+            _EMBEDDERS[key] = Embedder(model_name)
+    return _EMBEDDERS[key]
 
 
 def _source_slug(url: str) -> str:
@@ -46,7 +54,7 @@ def _find_stores(data_dir: Path):
 def cmd_ingest(args):
     from ragpipeline.flow import run_ingest
     cfg = load_config(args.config)
-    embedder = build_embedder(cfg.embed_model)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     run_ingest(Path(args.pdf), cfg, Path(cfg.data_dir), embedder=embedder)
 
 
@@ -56,7 +64,7 @@ def cmd_ingest_url(args):
     from ragpipeline.models import Document
     cfg = load_config(args.config)
     url = validate_url(args.url)
-    embedder = build_embedder(cfg.embed_model)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     slug = _source_slug(url)
     root = ensure_layout(Path(cfg.data_dir) / slug)
     doc = fetch_url(url, source=slug, bronze_root=root)
@@ -74,7 +82,7 @@ def cmd_crawl(args):
     from ragpipeline.flow import run_source
     cfg = load_config(args.config)
     url = validate_url(args.url)
-    embedder = build_embedder(cfg.embed_model)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     slug = _source_slug(url)
     root = ensure_layout(Path(cfg.data_dir) / slug)
     docs = crawl_site(url, source=slug, max_pages=args.max_pages,
@@ -90,7 +98,7 @@ def cmd_ingest_reddit(args):
     from ragpipeline.fetchers.reddit import fetch_reddit
     from ragpipeline.flow import run_source
     cfg = load_config(args.config)
-    embedder = build_embedder(cfg.embed_model)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     slug = f"reddit-r-{args.subreddit.lower()}"
     root = ensure_layout(Path(cfg.data_dir) / slug)
     docs = fetch_reddit(args.subreddit, limit=args.limit, sort=args.sort,
@@ -108,7 +116,7 @@ def cmd_ingest_stackexchange(args):
     )
     from ragpipeline.flow import run_source
     cfg = load_config(args.config)
-    embedder = build_embedder(cfg.embed_model)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     slug = se_slug(args.site, args.tagged)
     root = ensure_layout(Path(cfg.data_dir) / slug)
     docs = fetch_stackexchange(
@@ -133,7 +141,7 @@ def cmd_ingest_youtube(args):
         raise GuardrailError("ingest-youtube needs at least one URL "
                              "or --channel")
     cfg = load_config(args.config)
-    embedder = build_embedder(cfg.embed_model)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     if args.channel:
         slug = f"yt-{slugify(args.channel.lstrip('@'))}"
     else:
@@ -160,7 +168,7 @@ def cmd_ingest_file(args):
     if not path.exists():
         raise GuardrailError(f"file not found: {path}")
     cfg = load_config(args.config)
-    embedder = build_embedder(cfg.embed_model)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     slug = slugify(path.stem)
     doc = fetch_file(path)
     validate_document_guard(doc)
@@ -175,7 +183,8 @@ def cmd_collect(args):
     sink the rest."""
     from ragpipeline.topics import build_args, load_topic
     cfg = load_config(args.config)
-    build_embedder(cfg.embed_model).warm()  # load the model once
+    build_embedder(cfg.embed_model, cfg.embed_url,
+                   cfg.embed_dim).warm()  # load/warm once up front
     topic = load_topic(args.manifest)
     dispatch = {
         "reddit": cmd_ingest_reddit,
@@ -211,7 +220,7 @@ def cmd_collect(args):
 
 def cmd_search(args):
     cfg = load_config(args.config)
-    embedder = build_embedder(cfg.embed_model)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim)
     data_dir = Path(cfg.data_dir)
     filters = {}
     if args.kind:

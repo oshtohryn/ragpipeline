@@ -18,6 +18,45 @@ log = logging.getLogger(__name__)
 _WHERE_COLUMNS = ("kind", "source", "book", "heading", "author")
 
 
+class HttpEmbedder:
+    """Embeds texts via an OpenAI-compatible embeddings endpoint.
+
+    Lets ingest run without torch/sentence-transformers: point
+    `embed_url` at llama-server / Ollama / any /v1 server exposing
+    /embeddings. `client` is injectable for tests.
+    """
+
+    def __init__(self, base_url: str, model: str, dim: int = 1024,
+                 timeout: float = 60.0, client=None):
+        self.base_url = base_url.rstrip("/")
+        self.model_name = model
+        self.vector_dim = dim
+        self.timeout = timeout
+        self._client = client  # lazily built httpx.Client otherwise
+
+    def _ensure_client(self):
+        if self._client is None:
+            import httpx
+            self._client = httpx.Client(timeout=self.timeout)
+        return self._client
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        if not texts:
+            return []
+        client = self._ensure_client()
+        resp = client.post(f"{self.base_url}/embeddings",
+                           json={"model": self.model_name, "input": texts})
+        if resp.status_code >= 400:
+            raise RuntimeError(f"embeddings endpoint returned "
+                               f"{resp.status_code}: {resp.text[:200]}")
+        data = resp.json()["data"]
+        data.sort(key=lambda d: d["index"])  # order by index, not arrival
+        return [d["embedding"] for d in data]
+
+    def warm(self):
+        self.embed(["warm-up"])
+
+
 class Embedder:
     """Lazy-loaded sentence-transformers embedder."""
 

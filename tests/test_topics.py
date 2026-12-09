@@ -114,7 +114,7 @@ def test_cmd_collect_isolates_failures(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(cli, "cmd_ingest_url", make("u"))
     monkeypatch.setattr(cli, "build_embedder",
-                        lambda name: types.SimpleNamespace(warm=lambda: None))
+                        lambda *a, **k: types.SimpleNamespace(warm=lambda: None))
 
     cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
                                 "llm_model: m\nembed_model: fake\n"
@@ -142,7 +142,7 @@ def test_collect_only_filter(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "cmd_ingest_reddit",
                         lambda args: ran.append("reddit"))
     monkeypatch.setattr(cli, "build_embedder",
-                        lambda name: types.SimpleNamespace(warm=lambda: None))
+                        lambda *a, **k: types.SimpleNamespace(warm=lambda: None))
 
     cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
                                 "llm_model: m\nembed_model: fake\n"
@@ -165,7 +165,7 @@ def test_cmd_collect_exits_nonzero_on_failures(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "cmd_ingest_url", make)
     monkeypatch.setattr(cli, "build_embedder",
-                        lambda name: types.SimpleNamespace(warm=lambda: None))
+                        lambda *a, **k: types.SimpleNamespace(warm=lambda: None))
     cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
                                 "llm_model: m\nembed_model: fake\n"
                                 f"data_dir: {tmp_path / 'data'}\n",
@@ -183,7 +183,7 @@ def test_cmd_collect_only_bogus_type_exits_nonzero(tmp_path, monkeypatch):
 
     monkeypatch.setattr(cli, "cmd_ingest_url", lambda args: None)
     monkeypatch.setattr(cli, "build_embedder",
-                        lambda name: types.SimpleNamespace(warm=lambda: None))
+                        lambda *a, **k: types.SimpleNamespace(warm=lambda: None))
     cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
                                 "llm_model: m\nembed_model: fake\n"
                                 f"data_dir: {tmp_path / 'data'}\n",

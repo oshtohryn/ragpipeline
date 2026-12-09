@@ -90,7 +90,7 @@ def test_ingest_cli_runs(tmp_path, monkeypatch):
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
 
     class FakeEmbedderFactory:
-        def __call__(self, name):
+        def __call__(self, *a):
             return FakeEmbedder()
 
     monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
@@ -163,7 +163,7 @@ def test_ingest_file_cli(tmp_path, monkeypatch):
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
 
     class FakeEmbedderFactory:
-        def __call__(self, name):
+        def __call__(self, *a):
             return FakeEmbedder()
 
     monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
@@ -181,7 +181,7 @@ def test_search_all_merges_stores(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
 
     class FakeEmbedderFactory:
-        def __call__(self, name):
+        def __call__(self, *a):
             return FakeEmbedder()
 
     monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
@@ -278,7 +278,7 @@ def _search_cli_env(tmp_path, monkeypatch):
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
 
     class FakeEmbedderFactory:
-        def __call__(self, name):
+        def __call__(self, *a):
             return FakeEmbedder()
 
     monkeypatch.setattr(cli, "build_embedder", FakeEmbedderFactory())
@@ -424,7 +424,7 @@ def test_cli_search_prints_title_and_author(tmp_path, monkeypatch, capsys):
     from ragpipeline.models import Document
 
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
-    monkeypatch.setattr(cli, "build_embedder", lambda name: FakeEmbedder())
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: FakeEmbedder())
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(
         f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"

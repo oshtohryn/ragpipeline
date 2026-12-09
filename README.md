@@ -169,6 +169,8 @@ Optional (defaults):
 | `languages` | `["en"]` | language allowlist (lingua detection) |
 | `dedup_near_threshold` | `0.97` | near-duplicate cosine cutoff within a batch |
 | `se_api_key` | `""` | Stack Exchange key (anonymous ≈ 300 req/day) |
+| `embed_url` | `""` | remote embeddings endpoint — set it to skip torch entirely |
+| `embed_dim` | `1024` | vector width for a *remote* embedder (e.g. 768 for nomic-embed-text) |
 
 ```yaml
 llm_url: http://127.0.0.1:9931/v1
@@ -468,11 +470,8 @@ Observed or deliberate — not bugs, but the next upgrades:
   shrink a store (23 → 3 docs observed). Upgrade: merge-on-ingest or
   keep-the-best-batch semantics.
 - **Vector dimension is fixed at 1024** (bge-m3) at table creation;
-  switching embedding models requires re-ingest. Upgrade: an
-  `embed_dim` config key + per-store dimension check.
-- **`store.py` knows test embedder names** (`dim = 8 if model_name in
-  ("fake","dict")`). Upgrade: a `vector_dim` attribute on embedders,
-  read via `getattr`.
+  switching embedding models requires re-ingest. (`embed_dim` covers
+  remote embedders; a per-store dimension check is still open.)
 - **No cross-store dedup** — the same article crawled twice lands in
   two stores.
 - **No reranker** — a cross-encoder pass (e.g. bge-reranker) over the
