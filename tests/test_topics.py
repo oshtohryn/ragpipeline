@@ -1,0 +1,150 @@
+"""Topic manifests + collect runner."""
+import argparse
+
+import pytest
+
+from ragpipeline.guardrails import GuardrailError
+from ragpipeline.topics import SourceSpec, Topic, build_args, load_topic
+
+MANIFEST = """
+topic: rf-engineer
+sources:
+  - type: reddit
+    subreddit: RFEC
+    limit: 100
+  - type: url
+    url: https://example.com/a
+  - type: crawl
+    url: https://example.com/b
+    max_pages: 10
+  - type: file
+    path: notes.md
+  - type: stackexchange
+    site: electronics.stackexchange.com
+    tagged: rf
+  - type: youtube
+    channel: "@w2ae"
+  - type: book
+    pdf: rf.pdf
+"""
+
+
+def _write(tmp_path, text, name="topic.yaml"):
+    p = tmp_path / name
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def test_load_topic_all_types(tmp_path):
+    topic = load_topic(_write(tmp_path, MANIFEST))
+    assert topic.name == "rf-engineer"
+    assert [s.type for s in topic.sources] == [
+        "reddit", "url", "crawl", "file", "stackexchange", "youtube",
+        "book"]
+    assert isinstance(topic.sources[0], SourceSpec)
+    assert topic.sources[0].params["subreddit"] == "RFEC"
+
+
+def test_load_topic_bad_type(tmp_path):
+    p = _write(tmp_path, "topic: x\nsources:\n  - type: tweets\n    x: 1\n")
+    with pytest.raises(GuardrailError) as ei:
+        load_topic(p)
+    assert "tweets" in str(ei.value)
+
+
+def test_load_topic_empty_sources(tmp_path):
+    p = _write(tmp_path, "topic: x\nsources: []\n")
+    with pytest.raises(GuardrailError):
+        load_topic(p)
+
+
+def test_load_topic_duplicate_source(tmp_path):
+    p = _write(tmp_path, "topic: x\nsources:\n  - type: url\n    url: https://a\n"
+                "  - type: url\n    url: https://a\n")
+    with pytest.raises(GuardrailError):
+        load_topic(p)
+
+
+def test_build_args_stackexchange_defaults():
+    spec = SourceSpec(type="stackexchange",
+                      params={"site": "electronics.stackexchange.com",
+                              "tagged": "rf"})
+    ns = build_args(spec, "cfg.yaml")
+    assert isinstance(ns, argparse.Namespace)
+    assert ns.site == "electronics.stackexchange.com"
+    assert ns.tagged == "rf"
+    assert ns.max == 50
+    assert ns.min_score == 0
+    assert ns.min_answer_score == 0
+    assert ns.config == "cfg.yaml"
+
+
+def test_build_args_overrides_and_youtube():
+    spec = SourceSpec(type="stackexchange",
+                      params={"site": "s.stackexchange.com",
+                              "tagged": "antenna", "max": 7,
+                              "min_answer_score": 2})
+    ns = build_args(spec, "c.yaml")
+    assert ns.max == 7
+    assert ns.min_answer_score == 2
+    yt = build_args(SourceSpec(type="youtube", params={"channel": "@x"}),
+                    "c.yaml")
+    assert yt.channel == "@x"
+    assert yt.urls == []
+    assert yt.max_videos == 10
+    rd = build_args(SourceSpec(type="reddit", params={"subreddit": "RFEC"}),
+                    "c.yaml")
+    assert rd.subreddit == "RFEC"
+    assert rd.limit == 25
+    assert rd.sort == "top"
+
+
+def test_cmd_collect_isolates_failures(tmp_path, monkeypatch, capsys):
+    from ragpipeline import __main__ as cli
+
+    ran = []
+
+    def make(name):
+        def f(args):
+            ran.append(args.url)
+            if args.url.endswith("bad"):
+                raise RuntimeError("boom")
+        return f
+
+    monkeypatch.setattr(cli, "cmd_ingest_url", make("u"))
+    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+
+    cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
+                                "llm_model: m\nembed_model: fake\n"
+                                f"data_dir: {tmp_path / 'data'}\n",
+                      name="config.yaml")
+    p = _write(tmp_path, "topic: t\nsources:\n"
+                 "  - type: url\n    url: https://a\n"
+                 "  - type: url\n    url: https://bad\n"
+                 "  - type: url\n    url: https://c\n")
+    cli.main(["collect", str(p), "--config", str(cfg_path)])
+    out = capsys.readouterr().out
+    assert ran == ["https://a", "https://bad", "https://c"]
+    assert "failed" in out and "ok" in out
+
+
+def test_collect_only_filter(tmp_path, monkeypatch):
+    from ragpipeline import __main__ as cli
+
+    ran = []
+    monkeypatch.setattr(cli, "cmd_ingest_url",
+                        lambda args: ran.append(args.url))
+    monkeypatch.setattr(cli, "cmd_ingest_reddit",
+                        lambda args: ran.append("reddit"))
+    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+
+    cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
+                                "llm_model: m\nembed_model: fake\n"
+                                f"data_dir: {tmp_path / 'data'}\n",
+                      name="config.yaml")
+    p = _write(tmp_path, "topic: t\nsources:\n"
+                "  - type: url\n    url: https://a\n"
+                "  - type: reddit\n    subreddit: RFEC\n")
+    cli.main(["collect", str(p), "--only", "reddit",
+              "--config", str(cfg_path)])
+    assert ran == ["reddit"]

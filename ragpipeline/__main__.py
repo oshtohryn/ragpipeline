@@ -159,6 +159,39 @@ def cmd_ingest_file(args):
     run_source([doc], cfg, Path(cfg.data_dir), slug, embedder=embedder)
 
 
+def cmd_collect(args):
+    """Run every source in a topic manifest; one bad source must not
+    sink the rest."""
+    from ragpipeline.topics import build_args, load_topic
+    cfg = load_config(args.config)
+    build_embedder(cfg.embed_model)  # warm the model once
+    topic = load_topic(args.manifest)
+    dispatch = {
+        "reddit": cmd_ingest_reddit,
+        "url": cmd_ingest_url,
+        "crawl": cmd_crawl,
+        "file": cmd_ingest_file,
+        "stackexchange": cmd_ingest_stackexchange,
+        "youtube": cmd_ingest_youtube,
+        "book": cmd_ingest,
+    }
+    ok = failed = 0
+    for i, spec in enumerate(topic.sources):
+        if args.only and spec.type != args.only:
+            continue
+        label = f"source {i} ({spec.type})"
+        logger.info("=== topic %s: %s", topic.name, label)
+        try:
+            dispatch[spec.type](build_args(spec, args.config))
+            print(f"[collect] {label}: ok")
+            ok += 1
+        except Exception as exc:
+            failed += 1
+            logger.warning("topic: %s failed: %s", label, exc)
+            print(f"[collect] {label}: failed: {exc}")
+    print(f"[collect] topic {topic.name}: {ok} ok, {failed} failed")
+
+
 def cmd_search(args):
     cfg = load_config(args.config)
     embedder = build_embedder(cfg.embed_model)
@@ -264,6 +297,12 @@ def main(argv=None):
                     dest="min_answer_score")
     px.add_argument("--config", default="config.yaml")
     px.set_defaults(func=cmd_ingest_stackexchange)
+
+    pt = sub.add_parser("collect", help="run a topic manifest")
+    pt.add_argument("manifest", help="topics/<name>.yaml")
+    pt.add_argument("--config", default="config.yaml")
+    pt.add_argument("--only", help="run only sources of this type")
+    pt.set_defaults(func=cmd_collect)
 
     py = sub.add_parser("ingest-youtube", help="ingest YouTube transcripts")
     py.add_argument("urls", nargs="*", help="video URLs")
