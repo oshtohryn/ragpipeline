@@ -513,3 +513,49 @@ def test_cli_search_rerank_model_reorders(tmp_path, monkeypatch, capsys):
     cli.main(["search", "feedpoint", "--config", str(cfg_path), "--book", "s"])
     out = capsys.readouterr().out
     assert out.index("feedpoint matching") < out.index("stubs")
+
+
+def test_cli_search_all_dedupes_across_stores(tmp_path, monkeypatch, capsys):
+    """The same article crawled into two stores shows up once under
+    --all; the copy with the better vector distance wins."""
+    import hashlib
+    import math
+
+    from ragpipeline import __main__ as cli
+    import ragpipeline.flow as flow_mod
+    from ragpipeline.models import Document
+
+    class NormFakeEmbedder:
+        model_name = "fake"
+        vector_dim = 8
+
+        def embed(self, texts):
+            out = []
+            for t in texts:
+                h = hashlib.sha1(t.encode()).digest()
+                v = [b / 255.0 for b in h[:8]]
+                n = math.sqrt(sum(x * x for x in v))
+                out.append([x / n for x in v])
+            return out
+
+    emb = NormFakeEmbedder()
+    monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: emb)
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
+        f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    text = ("the antenna feedpoint impedance varies wildly along the coax; "
+            "a good match at the transmitter end says nothing about what "
+            "the antenna sees once the line length approaches a quarter "
+            "wavelength, so always measure at the feedpoint itself with an "
+            "analyzer before trusting any match.")
+    for slug in ("site-a", "site-b"):
+        doc = Document(doc_id="d1", source=slug, title="same article",
+                       text=text, url="https://example.com/a",
+                       collected_at="2026-12-09")
+        flow_mod.run_source([doc], _config(tmp_path), tmp_path / "data",
+                            slug, client=FakeClient(), embedder=emb)
+    cli.main(["search", "feedpoint", "--all", "--config", str(cfg_path)])
+    out = capsys.readouterr().out
+    assert out.count("same article") == 1

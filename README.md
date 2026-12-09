@@ -474,8 +474,6 @@ Observed or deliberate — not bugs, but the next upgrades:
 - **Vector dimension is fixed at 1024** (bge-m3) at table creation;
   switching embedding models requires re-ingest. (`embed_dim` covers
   remote embedders; a per-store dimension check is still open.)
-- **No cross-store dedup** — the same article crawled twice lands in
-  two stores.
 - **Reddit rich fields are sparse** — PullPush provides score/flair
   the documents don't all surface yet.
 - **Per-source knobs (delays, limits) are CLI/manifest-level**, not

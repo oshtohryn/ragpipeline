@@ -261,7 +261,18 @@ def cmd_search(args):
         # rank across stores by vector distance (lower = more relevant);
         # classification score is metadata, not query relevance
         hits.sort(key=lambda dr: dr[0] if dr[0] is not None else 9e9)
-        hits = hits[:pool]
+        # cross-store dedup: identical text (e.g. one article crawled
+        # into two stores) is shown once — best distance wins
+        from ragpipeline.quality import content_hash
+        seen: set[str] = set()
+        deduped = []
+        for d, r in hits:
+            h = content_hash(r.text)
+            if h in seen:
+                continue
+            seen.add(h)
+            deduped.append((d, r))
+        hits = deduped[:pool]
     else:
         db = data_dir / args.book / "gold" / "store.lance"
         if not db.exists():
