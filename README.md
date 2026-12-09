@@ -468,8 +468,9 @@ ragpipeline/            the ingestion package
 ragstore/               read-only consumer SDK (separate package)
 topics/                 topic manifests (rf-engineer.yaml)
 evals/ + scripts/       retrieval eval harness + secret scan
-tests/                  172 tests
+tests/                  194 tests
 docs/superpowers/       design doc + implementation plan
+example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```
 
 ## Known limitations & roadmap
