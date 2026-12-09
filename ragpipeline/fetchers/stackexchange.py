@@ -18,6 +18,7 @@ API = "https://api.stackexchange.com"
 _PAGE_SIZE = 100
 _DETAIL_BATCH = 20
 _ATTEMPTS = 3
+_THROTTLE_BACKOFF = 65.0  # throttle_violation windows are minutes-scale
 
 
 def se_slug(site: str, tagged: str) -> str:
@@ -37,8 +38,27 @@ def _se_get(client, url: str, params: dict, api_key: str = ""):
         try:
             resp = client.get(full_url)
             if resp.status_code == 200:
-                return resp.json()
+                data = resp.json()
+                # throttle/quota errors arrive as HTTP 200 with an error
+                # body — without this check the listing loop would see no
+                # items and end quietly with zero questions
+                err = data.get("error_name")
+                if not err:
+                    return data
+                if err in ("throttle_violation", "read_quota",
+                           "write_quota"):
+                    last = f"API {err}"
+                    if attempt < _ATTEMPTS - 1:
+                        time.sleep(_THROTTLE_BACKOFF * (attempt + 1))
+                        continue
+                else:
+                    raise RuntimeError(
+                        f"stackexchange API error {err}: "
+                        f"{data.get('error_message', '')} "
+                        f"[{full_url}]")
             last = f"HTTP {resp.status_code}"
+        except RuntimeError:
+            raise
         except Exception as exc:  # timeouts / connection errors
             last = str(exc)
         if attempt < _ATTEMPTS - 1:

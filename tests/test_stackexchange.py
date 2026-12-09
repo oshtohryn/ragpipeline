@@ -1,5 +1,7 @@
 """Stack Exchange fetcher — FakeHTTP only, no network."""
 import json
+
+import pytest
 from datetime import datetime, timezone
 
 from ragpipeline.fetchers.stackexchange import (
@@ -139,3 +141,42 @@ def test_permanent_503_raises():
     with pytest.raises(RuntimeError):
         fetch_stackexchange("electronics.stackexchange.com", "rf",
                             http=FakeHTTP(routes), delay=0.0)
+
+def test_throttle_violation_retries(monkeypatch):
+    # SE returns 200 + {"error_name": "throttle_violation"} when the
+    # anonymous quota is exhausted — must back off and retry, not end
+    # the listing with zero questions
+    import ragpipeline.fetchers.stackexchange as se
+    monkeypatch.setattr(se.time, "sleep", lambda s: None)
+    calls = []
+
+    def route(url):
+        calls.append(url)
+        if len(calls) == 1:
+            return FakeResponse(200, json_data={
+                "error_id": 502, "error_name": "throttle_violation",
+                "error_message": "invalid key"})
+        return _listing([_Q42])
+
+    http = FakeHTTP(routes={"https": route})
+    docs = fetch_stackexchange("electronics.stackexchange.com", "rf",
+                               max_questions=5, http=http, delay=0)
+    assert len(calls) >= 2
+    assert docs[0].doc_id == "se-q-42"
+
+
+def test_api_error_body_raises(monkeypatch):
+    # a non-throttle API error must fail loudly, not silently end the
+    # listing with whatever was already collected
+    import ragpipeline.fetchers.stackexchange as se
+    monkeypatch.setattr(se.time, "sleep", lambda s: None)
+
+    def route(url):
+        return FakeResponse(200, json_data={
+            "error_id": 400, "error_name": "invalid_parameters",
+            "error_message": "Invalid page number"})
+
+    http = FakeHTTP(routes={"https": route})
+    with pytest.raises(RuntimeError, match="invalid_parameters"):
+        fetch_stackexchange("electronics.stackexchange.com", "rf",
+                            max_questions=5, http=http, delay=0)
