@@ -318,3 +318,19 @@ def test_fetch_reddit_pullpush_fresh_connection_per_attempt(monkeypatch):
     assert len(ids) == 12  # merged 10+5=15, capped at limit=12
     assert len(made) >= 2  # fresh client per retry attempt
     client.close()
+
+
+def test_get_json_omits_empty_params():
+    # httpx client.get(params={}) makes PullPush serve 10 instead of 50
+    # posts (verified live 2026-12-09) — empty params must not be sent
+    from ragpipeline.fetchers import reddit as reddit_mod
+    captured = {}
+
+    class Spy:
+        def get(self, url, **kw):
+            captured.update(kw)
+            return FakeResponse(200, json_data={"data": []})
+
+    out = reddit_mod._get_json(Spy(), "https://api.pullpush.io/x", {})
+    assert out == {"data": []}
+    assert "params" not in captured

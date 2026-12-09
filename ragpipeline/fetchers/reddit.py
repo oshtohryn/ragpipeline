@@ -172,10 +172,14 @@ def _get_json(client, url, params, timeout: float | None = None):
     import httpx
     kw = {"User-Agent": _UA}
     extra = {} if timeout is None else {"timeout": timeout}
+    # NOTE: httpx client.get(params={}) changes what PullPush serves
+    # (10 vs 50 posts, verified live) — omit empty params entirely
+    if params:
+        extra["params"] = params
     last = None
     for attempt in range(3):
         try:
-            resp = client.get(url, params=params, headers=kw, **extra)
+            resp = client.get(url, headers=kw, **extra)
         except (httpx.TimeoutException, httpx.TransportError) as e:
             last = f"{type(e).__name__}"
             time.sleep(2 ** (attempt + 1))
