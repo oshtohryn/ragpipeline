@@ -23,7 +23,7 @@ _DEFAULTS = {
     "crawl": {"max_pages": 50, "delay": 1.5},
     "file": {},
     "stackexchange": {"max": 50, "min_score": 0, "min_answer_score": 0},
-    "youtube": {"urls": [], "max_videos": 10},
+    "youtube": {"urls": [], "channel": "", "max_videos": 10},
     "book": {},
 }
 

@@ -25,13 +25,35 @@ def crawl_site(root_url: str, source: str, max_pages: int = 50,
     # 1. try sitemap.xml
     try:
         sm = client.get(urljoin(root_url, "sitemap.xml"))
-        if sm.status_code == 200 and ("<urlset" in sm.text
-                                      or "<sitemapindex" in sm.text):
+        if sm.status_code == 200 and "<urlset" in sm.text:
             urls = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm.text)
             urls = [u for u in urls if urlparse(u).netloc == host]
             if urls:
                 logging.getLogger("ragpipeline.fetch").info(
                     "sitemap: %d same-host urls", len(urls))
+        elif sm.status_code == 200 and "<sitemapindex" in sm.text:
+            # index of child sitemaps: descend and collect page locs
+            log = logging.getLogger("ragpipeline.fetch")
+            child_locs = [u for u in
+                          re.findall(r"<loc>\s*([^<\s]+)\s*</loc>",
+                                     sm.text)
+                          if urlparse(u).netloc == host]
+            for c in child_locs[:10]:
+                try:
+                    r2 = client.get(c)
+                except Exception as e:
+                    log.warning("child sitemap fetch error %s: %s", c, e)
+                    continue
+                if r2.status_code != 200:
+                    continue
+                locs = [u for u in
+                        re.findall(r"<loc>\s*([^<\s]+)\s*</loc>",
+                                   r2.text)
+                        if urlparse(u).netloc == host]
+                urls.extend(locs)
+                log.info("sitemap index: %s gave %d urls", c, len(locs))
+            if urls:
+                log.info("sitemap index: %d same-host urls", len(urls))
     except Exception as e:
         logging.getLogger("ragpipeline.fetch").warning(
             "sitemap fetch failed (%s); falling back to BFS", e)

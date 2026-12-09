@@ -189,3 +189,38 @@ def test_extract_html_bs4_fallback_still_plain():
     title, text = extract_html(html)
     assert title == "Junk"  # title from bs4 fallback
     assert "#" not in text
+
+
+def test_crawl_site_expands_sitemap_index():
+    # a <sitemapindex> lists child sitemaps, not pages: the crawler must
+    # descend into them and use their <loc> page URLs (microwaves101 case)
+    index = FakeResponse(200, """<?xml version="1.0"?>
+    <sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <sitemap><loc>https://site.example/sitemap/encyclopedias</loc></sitemap>
+      <sitemap><loc>https://other.example/sitemap/general</loc></sitemap>
+    </sitemapindex>""")
+    child = FakeResponse(200, """<?xml version="1.0"?>
+    <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+      <url><loc>https://site.example/p1</loc></url>
+      <url><loc>https://site.example/p2</loc></url>
+    </urlset>""")
+
+    def route(url):
+        if url.endswith("sitemap.xml"):
+            return index
+        if "sitemap/" in url:
+            return child
+        if url.endswith("robots.txt"):
+            return FakeResponse(404, "")
+        return FakeResponse(200, ARTICLE_HTML)
+
+    http = FakeHTTP(routes={"https": route})
+    docs = crawl_site("https://site.example/", source="s", max_pages=5,
+                      delay=0, http=http)
+    fetched = [u for _, u in http.requests]
+    assert "https://site.example/p1" in fetched
+    assert "https://site.example/p2" in fetched
+    # child sitemap locs are plumbing, not documents
+    assert len(docs) == 2
+    assert {d.doc_id for d in docs} == {
+        "https-site-example-p1", "https-site-example-p2"}
