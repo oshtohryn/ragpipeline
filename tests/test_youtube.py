@@ -86,3 +86,11 @@ def test_bronze_written(tmp_path):
 def test_requires_targets():
     with pytest.raises(ValueError):
         fetch_youtube()
+
+def test_source_override_unifies_slug(tmp_path):
+    # CLI computes the store slug (yt-<handle>) while the fetcher derives
+    # source from the lister-resolved author — they can diverge (e.g.
+    # "@BHamilton" vs "B H. Technology"). CLI must be able to pass the
+    # slug in so Document.source matches the store directory.
+    docs = _fetch(tmp_path, source="yt-bhamilton")
+    assert docs[0].source == "yt-bhamilton"

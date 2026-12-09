@@ -101,7 +101,7 @@ def _fmt_ts(seconds: int) -> str:
 def fetch_youtube(targets: list[str] | None = None,
                   channel: str | None = None,
                   max_videos: int = 10,
-                  lister=None, transcript_fetcher=None,
+                  lister=None, transcript_fetcher=None, source: str = "",
                   bronze_root=None, delay: float = 1.0) -> list[Document]:
     """Merge targets + channel, resolve metadata, fetch transcripts.
 
@@ -122,7 +122,9 @@ def fetch_youtube(targets: list[str] | None = None,
 
     first = metas[0]
     handle = (first.author or "").lstrip("@")
-    source = f"yt-{slugify(handle or first.video_id)}"
+    # CLI passes the store slug so Document.source never diverges from
+    # the directory the store lives in (author != handle is common)
+    source = source or f"yt-{slugify(handle or first.video_id)}"
     collected_at = _now()
 
     docs: list[Document] = []

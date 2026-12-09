@@ -99,21 +99,23 @@ def dedup_records(records: list[Record], vectors: list[list[float]],
     store_records replaces the whole table on re-ingest, so cross-run
     duplicates cannot accumulate.
     """
+    import numpy as np
+    arr = (np.asarray(vectors, dtype="float64") if vectors
+           else np.zeros((0, 0)))
     kept: list[int] = []
     seen: set[str] = set()
-    for i, (rec, vec) in enumerate(zip(records, vectors)):
+    for i, rec in enumerate(records):
         h = content_hash(rec.text)
         if h in seen:
             log.info("[dedup] exact duplicate dropped: %s", rec.chunk_id)
             continue
-        if near_threshold is not None:
-            match = None
-            for j in kept:
-                dot = sum(a * b for a, b in zip(vec, vectors[j]))
-                if dot >= near_threshold:
-                    match = records[j].chunk_id
-                    break
-            if match is not None:
+        if near_threshold is not None and kept:
+            # one matmul per candidate against all kept vectors; greedy
+            # keep-first semantics identical to the naive double loop
+            dots = arr[kept] @ arr[i]
+            hits = np.nonzero(dots >= near_threshold)[0]
+            if hits.size:
+                match = records[kept[hits[0]]].chunk_id
                 log.info("[dedup] near duplicate %s of %s dropped",
                          rec.chunk_id, match)
                 continue

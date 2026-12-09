@@ -86,8 +86,8 @@ Web/text sources land in `data/<source-slug>/` (e.g.
 `reddit-r-engineeringstudents`); every record carries `source`,
 `source_url`, and `collected_at`. Transcript chunks are time-windowed
 with `[{mm:ss}] {title}` headings, so an answer can cite a moment in the
-video. Stack Exchange records keep question title, votes, answer count,
-and accepted-answer flag as record metadata.
+video. Stack Exchange records carry the question title, author, and post
+date as record metadata.
 
 ## Topics: one manifest, many sources
 
@@ -112,18 +112,17 @@ sources:
     subreddit: RFEC
     limit: 100
   - type: stackexchange
-    host: electronics.stackexchange.com
+    site: electronics.stackexchange.com
     tagged: rf
     max: 50
   - type: youtube
     channel: "@W2AEW"
     max_videos: 20
   - type: crawl
-    root_url: https://www.microwaves101.com/encyclopedia
+    url: https://www.microwaves101.com/encyclopedia
     max_pages: 40
   - type: url
-    urls:
-      - https://en.wikipedia.org/wiki/Skin_effect
+    url: https://en.wikipedia.org/wiki/Skin_effect
 ```
 
 ## Search
@@ -156,12 +155,12 @@ set `se_api_key` in `config.yaml` for headroom.
 
 Every web/text source is filtered and deduped before storage:
 
-- **quality filters** — chunks under `min_chars` (default 200) and
-  non-English text (language allowlist, default `["en"]`) are dropped;
-  book PDFs are exempt.
+- **quality filters** — documents under `min_chars` (default 200) and
+  non-English text (language allowlist, default `["en"]`) are dropped
+  before chunking; book PDFs are exempt.
 - **exact dedup** — SHA-256 of normalized text within a batch.
 - **near dedup** — cosine similarity ≥ `dedup_near_threshold`
-  (default 0.97) against records already in the store.
+  (default 0.97) between records in the same batch.
 
 Config keys: `min_chars`, `languages`, `dedup_near_threshold`,
 `se_api_key` — all optional with the defaults above.
@@ -242,11 +241,11 @@ for h in hits:
 Each record has: `text`, `kind` (argument/quote/concept/figure), `score`
 (classification confidence), `summary`, `page_start`/`page_end`, `heading`,
 and `figure_id` (nullable, links to the book's own figure image). Web
-sources also fill the optional fields: `author`, `date` (publication or
-post date when known), `url`, `tags`, and `video_meta` (channel, video
-title, duration, transcript language for YouTube records). Older stores
-created before these fields existed still read fine — they're optional
-with empty defaults.
+sources also fill the optional fields: `source`, `source_url`,
+`collected_at`, `title`, `author`, `posted_at` (publication or post date
+when known), `tags`, `thread_id`/`parent_id` (reddit linkage), and
+`language` (detected). Older stores created before these fields existed
+still read fine — they're optional with empty defaults.
 
 ## Tests
 

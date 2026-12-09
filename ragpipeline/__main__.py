@@ -136,7 +136,8 @@ def cmd_ingest_youtube(args):
         slug = f"yt-{vid}"
     root = ensure_layout(Path(cfg.data_dir) / slug)
     docs = fetch_youtube(targets=args.urls, channel=args.channel,
-                         max_videos=args.max_videos, bronze_root=root)
+                         max_videos=args.max_videos, bronze_root=root,
+                         source=slug)
     if not docs:
         logger.warning("youtube fetch returned no transcripts")
         print("no transcripts fetched")
