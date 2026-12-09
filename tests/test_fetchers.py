@@ -275,3 +275,46 @@ def test_fetch_reddit_pullpush_merge_retries(monkeypatch):
                                                       0)
     ids = [d.doc_id for d in docs]
     assert ids == ["reddit-a", "reddit-b", "reddit-c", "reddit-d"]
+
+
+def test_fetch_reddit_pullpush_fresh_connection_per_attempt(monkeypatch):
+    # PullPush pins partial results to keep-alive connections (verified
+    # live: same URL, persistent client -> 10 posts, fresh -> 50), so a
+    # real httpx.Client must be recreated per merge attempt
+    import httpx
+    from ragpipeline.fetchers import reddit as reddit_mod
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    def post(pid):
+        return {"id": pid,
+                "title": f"Thread about RF matching networks number {pid}",
+                "selftext": "Some substantive discussion of S-parameters "
+                            "and matching networks in amplifier design.",
+                "permalink": f"/r/test/{pid}", "score": 10}
+
+    state = {"n": 0}
+    ten = [post(f"x{i}") for i in range(10)]
+    five = [post(f"y{i}") for i in range(5)]
+
+    def route(request):
+        state["n"] += 1
+        batch = ten if state["n"] == 1 else five
+        return httpx.Response(200, json={"data": batch})
+
+    made = []
+    real_client_cls = httpx.Client
+
+    class CountingClient(httpx.Client):
+        def __init__(self, **kw):
+            made.append(kw)
+            kw.setdefault("transport", httpx.MockTransport(route))
+            super().__init__(**kw)
+
+    monkeypatch.setattr(httpx, "Client", CountingClient)
+    client = CountingClient()
+    docs = reddit_mod._fetch_reddit_pullpush(client, "test", 12, "top",
+                                             "reddit-r-test", 0)
+    ids = [d.doc_id for d in docs]
+    assert len(ids) == 15  # 10 + 5, merged across attempts
+    assert len(made) >= 2  # fresh client per retry attempt
+    client.close()

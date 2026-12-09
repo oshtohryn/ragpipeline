@@ -106,10 +106,23 @@ def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay,
     url = (f"{PULLPUSH_BASE}/reddit/search/submission/"
            f"?subreddit={subreddit}&size={min(limit, 100)}"
            f"&sort=desc&sort_type={sort_type}")
+    import httpx
     merged: dict = {}
     for attempt in range(5):
-        # PullPush is slow; 180s beats the default 60s client timeout
-        resp = _get_json(client, url, {}, timeout=180.0)
+        # PullPush is slow (180s beats the 60s default) AND pins partial
+        # results to keep-alive connections, so real clients are
+        # recreated per attempt; injected fakes are used as-is
+        use = client
+        closer = None
+        if isinstance(client, httpx.Client):
+            closer = httpx.Client(follow_redirects=True, verify=False,
+                                  headers={"User-Agent": _UA})
+            use = closer
+        try:
+            resp = _get_json(use, url, {}, timeout=180.0)
+        finally:
+            if closer is not None:
+                closer.close()
         batch = resp.get("data", []) or []
         for p in batch:
             pid = p.get("id")
