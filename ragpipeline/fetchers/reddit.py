@@ -142,12 +142,11 @@ def _get_json(client, url, params, timeout: float | None = None):
     import time
     import httpx
     kw = {"User-Agent": _UA}
-    if timeout is not None:
-        kw["timeout"] = timeout
+    extra = {} if timeout is None else {"timeout": timeout}
     last = None
     for attempt in range(3):
         try:
-            resp = client.get(url, params=params, headers=kw)
+            resp = client.get(url, params=params, headers=kw, **extra)
         except (httpx.TimeoutException, httpx.TransportError) as e:
             last = f"{type(e).__name__}"
             time.sleep(2 ** (attempt + 1))
