@@ -72,3 +72,53 @@ def test_cli_ingest_stackexchange_no_docs(tmp_path, monkeypatch, capsys):
               "--site", "ham.stackexchange.com", "--tagged", "antenna",
               "--config", str(cfg_path)])
     assert "no" in capsys.readouterr().out.lower()
+
+def test_cli_ingest_youtube_channel(tmp_path, monkeypatch):
+    from ragpipeline import __main__ as cli
+    import ragpipeline.fetchers.youtube as yt_mod
+    import ragpipeline.flow as flow_mod
+
+    calls = {}
+    monkeypatch.setattr(yt_mod, "fetch_youtube",
+                        lambda **kw: calls.update(kw) or [_doc()])
+    monkeypatch.setattr(flow_mod, "run_source",
+                        lambda docs, cfg, data_dir, slug, **kw:
+                        calls.update(run=(slug, len(docs))))
+    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+
+    cfg_path = _cfg(tmp_path)
+    cli.main(["ingest-youtube", "--channel", "@w2ae",
+              "--max-videos", "3", "--config", str(cfg_path)])
+    assert calls["channel"] == "@w2ae"
+    assert calls["max_videos"] == 3
+    assert calls["bronze_root"].name == "yt-w2ae"
+    assert calls["run"][0] == "yt-w2ae"
+
+
+def test_cli_ingest_youtube_url_slug(tmp_path, monkeypatch):
+    from ragpipeline import __main__ as cli
+    import ragpipeline.fetchers.youtube as yt_mod
+    import ragpipeline.flow as flow_mod
+
+    calls = {}
+    monkeypatch.setattr(yt_mod, "fetch_youtube",
+                        lambda **kw: calls.update(kw) or [_doc()])
+    monkeypatch.setattr(flow_mod, "run_source",
+                        lambda docs, cfg, data_dir, slug, **kw:
+                        calls.update(run=(slug, len(docs))))
+    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+
+    cfg_path = _cfg(tmp_path)
+    cli.main(["ingest-youtube",
+              "https://www.youtube.com/watch?v=abc123def45",
+              "--config", str(cfg_path)])
+    assert calls["run"][0] == "yt-abc123def45"
+
+
+def test_cli_ingest_youtube_requires_target(tmp_path):
+    from ragpipeline import __main__ as cli
+    cfg_path = _cfg(tmp_path)
+    import pytest
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["ingest-youtube", "--config", str(cfg_path)])
+    assert ei.value.code != 0

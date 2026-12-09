@@ -117,6 +117,33 @@ def cmd_ingest_stackexchange(args):
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
 
 
+def cmd_ingest_youtube(args):
+    import re as _re
+    from ragpipeline.fetchers.youtube import fetch_youtube
+    from ragpipeline.flow import run_source
+    from ragpipeline.utils import slugify
+    if not args.urls and not args.channel:
+        raise GuardrailError("ingest-youtube needs at least one URL "
+                             "or --channel")
+    cfg = load_config(args.config)
+    embedder = build_embedder(cfg.embed_model)
+    if args.channel:
+        slug = f"yt-{slugify(args.channel.lstrip('@'))}"
+    else:
+        m = _re.search(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})",
+                       args.urls[0])
+        vid = m.group(1) if m else slugify(args.urls[0])
+        slug = f"yt-{vid}"
+    root = ensure_layout(Path(cfg.data_dir) / slug)
+    docs = fetch_youtube(targets=args.urls, channel=args.channel,
+                         max_videos=args.max_videos, bronze_root=root)
+    if not docs:
+        logger.warning("youtube fetch returned no transcripts")
+        print("no transcripts fetched")
+        return
+    run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
+
+
 def cmd_ingest_file(args):
     from ragpipeline.fetchers.url import fetch_file
     from ragpipeline.flow import run_source
@@ -237,6 +264,14 @@ def main(argv=None):
                     dest="min_answer_score")
     px.add_argument("--config", default="config.yaml")
     px.set_defaults(func=cmd_ingest_stackexchange)
+
+    py = sub.add_parser("ingest-youtube", help="ingest YouTube transcripts")
+    py.add_argument("urls", nargs="*", help="video URLs")
+    py.add_argument("--channel", help="channel handle, e.g. @w2ae")
+    py.add_argument("--max-videos", type=int, default=10,
+                    dest="max_videos")
+    py.add_argument("--config", default="config.yaml")
+    py.set_defaults(func=cmd_ingest_youtube)
 
     pf = sub.add_parser("ingest-file", help="ingest a local .txt/.md/.html")
     pf.add_argument("path")
