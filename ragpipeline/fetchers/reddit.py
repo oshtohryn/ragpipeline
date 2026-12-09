@@ -100,7 +100,9 @@ def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay,
     url = (f"{PULLPUSH_BASE}/reddit/search/submission/"
            f"?subreddit={subreddit}&size={min(limit, 100)}"
            f"&sort=desc&sort_type={sort_type}")
-    resp = _get_json(client, url, {})
+    # PullPush is slow; the default 60s timeout truncates/fails large
+    # queries (verified live: 50 docs at timeout=180, flaky at 60)
+    resp = _get_json(client, url, {}, timeout=180.0)
     if bronze_root is not None:
         from ragpipeline.medallion import bronze_path
         import json as _json
@@ -135,14 +137,17 @@ def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay,
     return docs
 
 
-def _get_json(client, url, params):
+def _get_json(client, url, params, timeout: float | None = None):
     import json as _json
     import time
     import httpx
+    kw = {"User-Agent": _UA}
+    if timeout is not None:
+        kw["timeout"] = timeout
     last = None
     for attempt in range(3):
         try:
-            resp = client.get(url, params=params, headers={"User-Agent": _UA})
+            resp = client.get(url, params=params, headers=kw)
         except (httpx.TimeoutException, httpx.TransportError) as e:
             last = f"{type(e).__name__}"
             time.sleep(2 ** (attempt + 1))
