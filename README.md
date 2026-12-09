@@ -476,9 +476,6 @@ Observed or deliberate — not bugs, but the next upgrades:
   remote embedders; a per-store dimension check is still open.)
 - **No cross-store dedup** — the same article crawled twice lands in
   two stores.
-- **FTS indexes aren't built automatically** — hybrid search needs one
-  per store (legacy stores fall back to vector); `ragstore` can build
-  them, or `store_records` could always create one.
 - **Reddit rich fields are sparse** — PullPush provides score/flair
   the documents don't all surface yet.
 - **Per-source knobs (delays, limits) are CLI/manifest-level**, not

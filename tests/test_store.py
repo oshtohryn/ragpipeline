@@ -221,19 +221,6 @@ def test_search_hybrid_returns_results(tmp_path):
     assert hits[0].text.startswith("skin depth")  # FTS match ranks first
 
 
-def test_search_hybrid_falls_back_without_fts(tmp_path, caplog):
-    chunks = [_chunk(0, "skin depth and conductor losses"),
-              _chunk(1, "impedance matching networks")]
-    cls = [_cls(0, "concept", 0.9, "skin depth explanation"),
-           _cls(1, "concept", 0.8, "matching networks")]
-    db_path = _table_without_fts(tmp_path, chunks, cls, FakeEmbedder())
-    with caplog.at_level(logging.WARNING):
-        hits = search_hybrid(db_path, FakeEmbedder(), "skin depth", k=2)
-    assert len(hits) == 2  # vector fallback produced results, no crash
-    assert any("hybrid" in m.message.lower() or "falling back" in m.message.lower()
-               for m in caplog.records)
-
-
 def test_search_hybrid_missing_table(tmp_path):
     assert search_hybrid(tmp_path / "nope.lance", FakeEmbedder(), "q") == []
 
@@ -575,3 +562,47 @@ def test_build_reranker_cached(monkeypatch):
     r2 = store_mod.build_reranker("BAAI/bge-reranker")
     assert r1 is r2 and made == ["BAAI/bge-reranker"]
     store_mod._RERANKERS.clear()
+
+
+def test_search_hybrid_repairs_missing_fts_index(tmp_path):
+    """A legacy store without an FTS index gets one built on the first
+    hybrid search instead of silently degrading forever."""
+    import ragpipeline.store as store_mod
+    chunks = [_chunk(0, "skin depth and conductor losses"),
+              _chunk(1, "impedance matching networks")]
+    cls = [_cls(0, "concept", 0.9, "skin depth explanation"),
+           _cls(1, "concept", 0.8, "matching networks")]
+    db_path = _table_without_fts(tmp_path, chunks, cls, FakeEmbedder())
+    hits = search_hybrid(db_path, FakeEmbedder(), "skin depth", k=2)
+    assert len(hits) == 2
+    db = lancedb.connect(str(db_path))
+    types = [str(getattr(i, "index_type", "")) for i in
+             db.open_table(TABLE).list_indices()]
+    assert any("FTS" in t.upper() for t in types)
+
+
+def test_search_hybrid_falls_back_when_index_build_fails(tmp_path, caplog, monkeypatch):
+    import ragpipeline.store as store_mod
+    monkeypatch.setattr(store_mod, "ensure_fts_index", lambda table: False)
+    chunks = [_chunk(0, "skin depth and conductor losses"),
+              _chunk(1, "impedance matching networks")]
+    cls = [_cls(0, "concept", 0.9, "skin depth explanation"),
+           _cls(1, "concept", 0.8, "matching networks")]
+    db_path = _table_without_fts(tmp_path, chunks, cls, FakeEmbedder())
+    with caplog.at_level(logging.WARNING):
+        hits = search_hybrid(db_path, FakeEmbedder(), "skin depth", k=2)
+    assert len(hits) == 2  # vector fallback produced results, no crash
+    assert any("falling back" in m.message.lower() for m in caplog.records)
+
+
+def test_ensure_fts_index_idempotent(tmp_path):
+    db_path = tmp_path / "store.lance"
+    chunks = [_chunk(0, "skin depth and conductor losses")]
+    cls = [_cls(0, "concept", 0.9, "skin depth explanation")]
+    store_records(chunks, cls, FakeEmbedder(), db_path)
+    db = lancedb.connect(str(db_path))
+    table = db.open_table(TABLE)
+    from ragpipeline.store import ensure_fts_index
+    assert ensure_fts_index(table) is True
+    assert ensure_fts_index(table) is True
+    assert len(table.list_indices()) == 1  # no second index built

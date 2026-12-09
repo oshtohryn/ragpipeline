@@ -205,7 +205,8 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         # fakes = 8)
         dim = getattr(embedder, "vector_dim", 1024)
         if not db.table_exists([TABLE]):
-            db.create_table(TABLE, schema=_empty_schema(dim))
+            t = db.create_table(TABLE, schema=_empty_schema(dim))
+            ensure_fts_index(t)
         return
 
     texts = [r.summary + "\n" + r.text[:500] for r in records]
@@ -241,12 +242,7 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
     if db.table_exists([TABLE]):
         db.drop_table(TABLE)
     table = db.create_table(TABLE, data=rows)
-    try:
-        table.create_index("text", config=FTS())
-    except Exception:
-        # FTS index is best-effort; vector search still works without it
-        # (search_hybrid falls back to vector-only on legacy stores)
-        pass
+    ensure_fts_index(table)
 
 
 def _row_to_record(row: dict) -> Record:
@@ -346,12 +342,32 @@ def format_context(records: list[Record], max_chars: int = 6000) -> str:
     return out
 
 
+def ensure_fts_index(table) -> bool:
+    """Create an FTS index on the text column unless one already
+    covers it. Best-effort: returns True when the store is hybrid-
+    searchable, False when the index could not be built (callers fall
+    back to vector search)."""
+    for idx in table.list_indices():
+        cols = list(getattr(idx, "columns", []) or [])
+        itype = str(getattr(idx, "index_type", "")).upper()
+        if "text" in cols and ("FTS" in itype or "INVERTED" in itype):
+            return True
+    try:
+        table.create_index("text", config=FTS())
+        log.info("[store] built FTS index on text column")
+        return True
+    except Exception as exc:
+        log.warning("[store] FTS index build failed: %s", exc)
+        return False
+
+
 def search_hybrid(db_path: Path, embedder, query: str, k: int = 8,
                   filters: dict | None = None) -> list[Record]:
     """Vector + full-text hybrid search (RRF fusion inside LanceDB).
 
-    Falls back to plain vector search (with a warning) when the store has
-    no FTS index — legacy stores stay readable. Returns records in
+    Legacy stores without an FTS index get one built on first hybrid
+    search; if the build fails (or the query errors anyway) the search
+    falls back to plain vector search with a warning. Returns records in
     relevance order; hybrid rows carry no _distance, only fusion scores.
     """
     db = lancedb.connect(str(db_path))
@@ -360,6 +376,17 @@ def search_hybrid(db_path: Path, embedder, query: str, k: int = 8,
     table = db.open_table(TABLE)
     vec = embedder.embed([query])[0]
     where = _build_where(filters)
+
+    def _vector_rows() -> list:
+        q2 = table.search(vec).limit(k)
+        if where:
+            q2 = q2.where(where)
+        return q2.to_list()
+
+    if not ensure_fts_index(table):
+        log.warning("hybrid search unavailable (no FTS index); "
+                    "falling back to vector search")
+        return [_row_to_record(r) for r in _vector_rows()]
     q = table.search(query_type="hybrid").vector(vec).text(query).limit(k)
     if where:
         q = q.where(where)
@@ -370,10 +397,7 @@ def search_hybrid(db_path: Path, embedder, query: str, k: int = 8,
         if "full text" not in msg and "inverted" not in msg:
             raise
         log.warning("hybrid search unavailable (%s); falling back to vector search", exc)
-        q2 = table.search(vec).limit(k)
-        if where:
-            q2 = q2.where(where)
-        rows = q2.to_list()
+        rows = _vector_rows()
     return [_row_to_record(r) for r in rows]
 
 
