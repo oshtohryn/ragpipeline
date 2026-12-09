@@ -1,9 +1,13 @@
 # book-rag-pipeline
 
-Ingests large book PDFs into a searchable LanceDB store of "best pieces"
-(key arguments, quotable lines, explainer-worthy concepts, and the book's
-own figures), using a local llama.cpp server for classification and
-sentence-transformers (BAAI/bge-m3) for embeddings.
+Ingests books, web pages, site crawls, subreddits, Stack Exchange
+questions, YouTube transcripts, and local files into per-source LanceDB
+stores of "best pieces" (key arguments, quotable lines, explainer-worthy
+concepts), classified with a local llama.cpp server and embedded with
+sentence-transformers (BAAI/bge-m3). A topic manifest (`topics/*.yaml`)
+bundles many sources behind one `collect` command; an agent can then query
+anything under `data/` RAG-style. The pipeline is topic-agnostic —
+whatever you point it at.
 
 ## Setup (uv — recommended)
 
@@ -66,13 +70,61 @@ Records in the gold store carry `source`, `source_url`, and
 # subreddit (official JSON API, PullPush archive fallback)
 .venv/Scripts/python -m ragpipeline ingest-reddit EngineeringStudents --limit 25
 
+# Stack Exchange question pages (StackAPI, anonymous or API-keyed)
+.venv/Scripts/python -m ragpipeline ingest-stackexchange \
+    electronics.stackexchange.com --tagged rf --max 50
+
+# YouTube transcripts (youtube-transcript-api + yt-dlp; no API key)
+.venv/Scripts/python -m ragpipeline ingest-youtube --channel @W2AEW --max-videos 20
+.venv/Scripts/python -m ragpipeline ingest-youtube <video-url> [<video-url> ...]
+
 # local .txt / .md / .html file
 .venv/Scripts/python -m ragpipeline ingest-file notes.md
 ```
 
 Web/text sources land in `data/<source-slug>/` (e.g.
 `reddit-r-engineeringstudents`); every record carries `source`,
-`source_url`, and `collected_at`.
+`source_url`, and `collected_at`. Transcript chunks are time-windowed
+with `[{mm:ss}] {title}` headings, so an answer can cite a moment in the
+video. Stack Exchange records keep question title, votes, answer count,
+and accepted-answer flag as record metadata.
+
+## Topics: one manifest, many sources
+
+```bash
+# ingest every source in a topic manifest, one after another
+.venv/Scripts/python -m ragpipeline collect topics/rf-engineer.yaml
+
+# rerun a single source type (reddit, url, crawl, file,
+# stackexchange, youtube, book)
+.venv/Scripts/python -m ragpipeline collect topics/rf-engineer.yaml --only youtube
+```
+
+A manifest is just YAML — a topic name plus source specs. Each entry only
+names what it overrides; per-type defaults fill the rest. Per-source
+failures are isolated: one bad source doesn't kill the run, and the
+summary line prints `N ok, M failed`.
+
+```yaml
+topic: rf-engineer
+sources:
+  - type: reddit
+    subreddit: RFEC
+    limit: 100
+  - type: stackexchange
+    host: electronics.stackexchange.com
+    tagged: rf
+    max: 50
+  - type: youtube
+    channel: "@W2AEW"
+    max_videos: 20
+  - type: crawl
+    root_url: https://www.microwaves101.com/encyclopedia
+    max_pages: 40
+  - type: url
+    urls:
+      - https://en.wikipedia.org/wiki/Skin_effect
+```
 
 ## Search
 
@@ -96,7 +148,23 @@ vector search because fusion scores aren't comparable across stores.
 
 Note: `www.reddit.com` blocks anonymous JSON from some networks; the
 fetcher automatically falls back to the PullPush archive (posts only,
-no comment trees).
+no comment trees, and the archive itself is flaky — batches are merged
+by post id across retries). Anonymous StackAPI access is ~300 req/day;
+set `se_api_key` in `config.yaml` for headroom.
+
+## Quality & dedup
+
+Every web/text source is filtered and deduped before storage:
+
+- **quality filters** — chunks under `min_chars` (default 200) and
+  non-English text (language allowlist, default `["en"]`) are dropped;
+  book PDFs are exempt.
+- **exact dedup** — SHA-256 of normalized text within a batch.
+- **near dedup** — cosine similarity ≥ `dedup_near_threshold`
+  (default 0.97) against records already in the store.
+
+Config keys: `min_chars`, `languages`, `dedup_near_threshold`,
+`se_api_key` — all optional with the defaults above.
 
 ### Using retrieved content safely
 
@@ -173,7 +241,12 @@ for h in hits:
 
 Each record has: `text`, `kind` (argument/quote/concept/figure), `score`
 (classification confidence), `summary`, `page_start`/`page_end`, `heading`,
-and `figure_id` (nullable, links to the book's own figure image).
+and `figure_id` (nullable, links to the book's own figure image). Web
+sources also fill the optional fields: `author`, `date` (publication or
+post date when known), `url`, `tags`, and `video_meta` (channel, video
+title, duration, transcript language for YouTube records). Older stores
+created before these fields existed still read fine — they're optional
+with empty defaults.
 
 ## Tests
 
