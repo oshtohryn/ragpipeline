@@ -315,6 +315,6 @@ def test_fetch_reddit_pullpush_fresh_connection_per_attempt(monkeypatch):
     docs = reddit_mod._fetch_reddit_pullpush(client, "test", 12, "top",
                                              "reddit-r-test", 0)
     ids = [d.doc_id for d in docs]
-    assert len(ids) == 15  # 10 + 5, merged across attempts
+    assert len(ids) == 12  # merged 10+5=15, capped at limit=12
     assert len(made) >= 2  # fresh client per retry attempt
     client.close()

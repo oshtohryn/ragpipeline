@@ -190,6 +190,7 @@ def _get_json(client, url, params, timeout: float | None = None):
                 continue
         elif resp.status_code == 429 or resp.status_code >= 500:
             # 429 rate limit; 5xx flakiness (PullPush 500s under load)
+            last = f"HTTP {resp.status_code}"
             time.sleep(2 ** (attempt + 1))
             continue
         else:
