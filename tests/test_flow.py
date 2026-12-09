@@ -356,3 +356,37 @@ def test_run_source_transcript_dispatch(tmp_path):
         encoding="utf-8"))
     assert chunks[0]["heading"] == "[00:00] Video T"
     assert all(c["heading"].startswith("[") for c in chunks)
+
+
+def test_run_source_carries_rich_metadata(tmp_path):
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    docs = [
+        Document(doc_id="d1", source="test-src", title="Matching networks",
+                 author="g3ulk", posted_at="2024-05-01",
+                 tags=["matching", "lma"], thread_id="abc123",
+                 language="en",
+                 text="Matching networks transform impedances so power "
+                      "transfers from source to load. A pi network gives "
+                      "designers extra freedom choosing Q, but high Q "
+                      "narrows bandwidth and makes the match sensitive to "
+                      "layout parasitics. Always verify with the actual "
+                      "board, not just the schematic.",
+                 url="https://test/src/2", collected_at="2026-12-09"),
+    ]
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    run_source(docs, cfg, data_dir, "test-src",
+               client=FakeClient(), embedder=FakeEmbedder())
+
+    hits = search(data_dir / "test-src" / "gold" / "store.lance",
+                  FakeEmbedder(), "synthetic summary", k=3)
+    assert len(hits) == 1
+    h = hits[0]
+    assert h.title == "Matching networks"
+    assert h.author == "g3ulk"
+    assert h.posted_at == "2024-05-01"
+    assert h.tags == ["matching", "lma"]
+    assert h.thread_id == "abc123"
+    assert h.language == "en"

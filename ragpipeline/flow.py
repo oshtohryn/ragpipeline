@@ -240,6 +240,13 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                         "source": doc.source,
                         "source_url": doc.url,
                         "collected_at": doc.collected_at,
+                        "title": doc.title,
+                        "author": doc.author,
+                        "posted_at": doc.posted_at,
+                        "tags": list(doc.tags),
+                        "thread_id": doc.thread_id,
+                        "parent_id": doc.parent_id,
+                        "language": doc.language,
                     }
             progress.update(chunk_bar, total=len(chunks),
                             completed=len(chunks))
