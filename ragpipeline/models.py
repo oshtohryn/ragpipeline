@@ -54,6 +54,24 @@ class Record:
     source: str = ""
     source_url: str | None = None
     collected_at: str | None = None
+    title: str = ""
+    author: str = ""
+    posted_at: str = ""
+    tags: list[str] = field(default_factory=list)
+    thread_id: str = ""
+    parent_id: str = ""
+    language: str = ""
+
+
+@dataclass
+class VideoMeta:
+    """Metadata for one YouTube video, resolved before transcript fetch."""
+    video_id: str
+    title: str
+    url: str
+    author: str = ""
+    posted_at: str = ""
+    description: str = ""
 
 
 @dataclass
@@ -69,6 +87,13 @@ class Document:
     text: str
     url: str | None = None
     collected_at: str = ""
+    author: str = ""
+    posted_at: str = ""
+    tags: list[str] = field(default_factory=list)
+    thread_id: str = ""
+    parent_id: str = ""
+    language: str = ""
+    chunk_hint: str = "auto"  # "auto" | "transcript"
     images: list = field(default_factory=list)  # list[Figure]
 
     def __post_init__(self):
