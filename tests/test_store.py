@@ -52,6 +52,7 @@ class FakeEmbedder:
     """Deterministic 8-dim vectors from text hash."""
 
     model_name = "fake"
+    vector_dim = 8
 
     def embed(self, texts):
         out = []
@@ -110,6 +111,7 @@ class DictEmbedder:
     """Embedder with hand-set vectors for distance-ordering tests."""
 
     model_name = "dict"
+    vector_dim = 8
 
     def __init__(self, vectors):
         self.vectors = vectors  # text-prefix -> 8-dim vector
@@ -409,3 +411,22 @@ def test_store_records_near_threshold_drops(tmp_path):
     import lancedb
     t = lancedb.connect(str(db)).open_table(TABLE)
     assert t.count_rows() == 1
+
+
+class AnonFakeEmbedder:
+    """8-dim embedder that does NOT identify itself via model_name —
+    store_records must read the vector_dim attribute, not special-case
+    known test embedder names."""
+
+    vector_dim = 8
+
+    def embed(self, texts):
+        return [[b / 255.0 for b in hashlib.sha1(t.encode()).digest()[:8]]
+                for t in texts]
+
+
+def test_empty_batch_dim_from_vector_dim_attribute(tmp_path):
+    db = tmp_path / "store.lance"
+    store_records([], [], AnonFakeEmbedder(), db)
+    schema = lancedb.connect(str(db)).open_table(TABLE).schema
+    assert schema.field("vector").list_size == 8

@@ -21,6 +21,8 @@ _WHERE_COLUMNS = ("kind", "source", "book", "heading", "author")
 class Embedder:
     """Lazy-loaded sentence-transformers embedder."""
 
+    vector_dim = 1024  # bge-m3 width; fakes and remote embedders override
+
     def __init__(self, model_name: str):
         self.model_name = model_name
         self._model = None
@@ -154,8 +156,9 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
     db = lancedb.connect(str(db_path))
     if not records:
         # still produce a valid (empty) table so downstream search works;
-        # test embedders use 8-dim vectors, real models (bge-m3) use 1024
-        dim = 8 if getattr(embedder, "model_name", "") in ("fake", "dict") else 1024
+        # the embedder declares its own vector width (bge-m3 = 1024, test
+        # fakes = 8)
+        dim = getattr(embedder, "vector_dim", 1024)
         if not db.table_exists([TABLE]):
             db.create_table(TABLE, schema=_empty_schema(dim))
         return
