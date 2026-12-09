@@ -429,4 +429,5 @@ def test_empty_batch_dim_from_vector_dim_attribute(tmp_path):
     db = tmp_path / "store.lance"
     store_records([], [], AnonFakeEmbedder(), db)
     schema = lancedb.connect(str(db)).open_table(TABLE).schema
-    assert schema.field("vector").list_size == 8
+    vec_type = schema.field("vector").type
+    assert getattr(vec_type, "list_size", None) == 8
