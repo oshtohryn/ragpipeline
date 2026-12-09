@@ -224,3 +224,21 @@ def test_crawl_site_expands_sitemap_index():
     assert len(docs) == 2
     assert {d.doc_id for d in docs} == {
         "https-site-example-p1", "https-site-example-p2"}
+
+
+def test_get_json_retries_on_5xx(monkeypatch):
+    # PullPush intermittently 500s under load; must retry, not raise
+    from ragpipeline.fetchers import reddit as reddit_mod
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    calls = []
+
+    def route(url):
+        calls.append(url)
+        if len(calls) < 3:
+            return FakeResponse(500, "")
+        return FakeResponse(200, json_data={"data": [{"id": "x"}]})
+
+    http = FakeHTTP(routes={"https": route})
+    out = reddit_mod._get_json(http, "https://api.pullpush.io/x", {})
+    assert out == {"data": [{"id": "x"}]}
+    assert len(calls) == 3

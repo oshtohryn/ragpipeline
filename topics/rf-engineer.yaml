@@ -1,0 +1,74 @@
+# Topic: RF Engineer — the job AND the craft.
+#
+# The manifest is data; ragpipeline stays topic-agnostic (see
+# ragpipeline/topics.py). Two source groups:
+#   * the job   — what RF engineers do day to day, how to break in,
+#                 pay, tools, career advice
+#   * the craft — practical RF/microwave knowledge
+#
+# Dropped along the way: BLS Occupational Outlook profile and an
+# Indeed career-advice page — both return 403 to non-browser clients
+# even with a Chrome UA (bot walls), verified 2026-12-09.
+
+topic: rf-engineer
+sources:
+  # ---- the job ---------------------------------------------------------
+  - type: reddit
+    subreddit: RFEC
+    sort: top
+    limit: 100
+
+  - type: reddit
+    subreddit: ElectricalEngineering
+    sort: top
+    limit: 50
+
+  # SE interview/career questions (no rf-engineer tag exists on SE —
+  # verified 2026-12-09 — so general engineering interviews it is)
+  - type: stackexchange
+    site: softwareengineering.stackexchange.com
+    tagged: interview
+    max: 30
+
+  # curated career / break-in articles (verified fetchable 2026-12-09)
+  - type: url
+    url: https://tryhired.co/careers/rf-engineer
+  - type: url
+    url: https://himalayas.app/career-guides/rf-engineer
+  - type: url
+    url: https://bestaccreditedcolleges.org/articles/how-to-become-a-radio-frequency-rf-engineer-career-guide.html
+
+  # ---- the craft -------------------------------------------------------
+  # microwave/RF encyclopedia — the single densest craft source
+  - type: crawl
+    url: https://www.microwaves101.com/encyclopedia
+    max_pages: 40
+
+  # practitioner Q&A: design-level RF and antenna practice
+  - type: stackexchange
+    site: electronics.stackexchange.com
+    tagged: rf
+    max: 50
+  - type: stackexchange
+    site: ham.stackexchange.com
+    tagged: antenna
+    max: 30
+
+  # reference pages for the core concepts
+  - type: url
+    url: https://en.wikipedia.org/wiki/RF_engineering
+  - type: url
+    url: https://en.wikipedia.org/wiki/Skin_effect
+  - type: url
+    url: https://en.wikipedia.org/wiki/Smith_chart
+  - type: url
+    url: https://en.wikipedia.org/wiki/Noise_figure
+  - type: url
+    url: https://en.wikipedia.org/wiki/Link_budget
+
+  # hands-on video transcripts (handles verified with yt-dlp 2026-12-09)
+  - type: youtube
+    urls:
+      - "@W2AEW"
+      - "@BHamilton"
+    max_videos: 20
