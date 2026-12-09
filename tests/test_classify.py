@@ -70,3 +70,10 @@ def test_long_chunk_truncated():
 def test_prompt_template_mentions_kinds():
     for kind in ("argument", "quote", "concept", "figure", "filler"):
         assert kind in PROMPT_TEMPLATE
+
+def test_prompt_covers_mixed_content_types():
+    client = FakeClient()
+    classify_and_rank([_chunk(0)], [], client)
+    prompt = client.prompts[0][1]
+    assert "Q&A" in prompt
+    assert "video transcript" in prompt

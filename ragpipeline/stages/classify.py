@@ -4,7 +4,8 @@ from ragpipeline.models import Chunk, Classification, Figure
 
 MAX_CHUNK_CHARS = 1500
 
-PROMPT_TEMPLATE = """You are analyzing a passage from a technical book.
+PROMPT_TEMPLATE = """You are analyzing a passage from a technical source
+(book chapter, Q&A thread, or video transcript).
 
 Classify the passage into exactly one kind:
 - argument: a key claim, reasoning, or conclusion the author defends
