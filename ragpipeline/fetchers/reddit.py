@@ -1,9 +1,24 @@
 """Reddit fetcher via the public JSON API."""
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from ragpipeline.fetchers._common import _http_client, _now
 from ragpipeline.models import Document
 from ragpipeline.utils import slugify
+
+
+def _iso_date(value) -> str:
+    """Reddit epoch (seconds, sometimes str/None) -> YYYY-MM-DD, '' on junk."""
+    try:
+        return (datetime.fromtimestamp(float(value), tz=timezone.utc)
+                .date().isoformat())
+    except (TypeError, ValueError, OSError):
+        return ""
+
+
+def _post_flair_tags(post: dict) -> list[str]:
+    flair = post.get("link_flair_text") or ""
+    return [flair] if flair else []
 
 
 # www.reddit.com 403s unauthenticated JSON requests; old.reddit.com usually
@@ -86,6 +101,10 @@ def _fetch_reddit_official(client, subreddit, limit, sort, source, delay,
             text=body,
             url=permalink,
             collected_at=_now(),
+            author=post.get("author", ""),
+            posted_at=_iso_date(post.get("created_utc")),
+            tags=_post_flair_tags(post),
+            thread_id=pid, parent_id="",
         ))
         time.sleep(delay)
     log.info("official API: %d usable threads", len(docs))
@@ -161,6 +180,10 @@ def _fetch_reddit_pullpush(client, subreddit, limit, sort, source, delay,
             text=body,
             url=f"https://www.reddit.com{post.get('permalink', '')}",
             collected_at=_now(),
+            author=post.get("author", ""),
+            posted_at=_iso_date(post.get("created_utc")),
+            tags=_post_flair_tags(post),
+            thread_id=pid, parent_id="",
         ))
         time.sleep(delay)
     return docs

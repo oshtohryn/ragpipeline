@@ -334,3 +334,48 @@ def test_get_json_omits_empty_params():
     out = reddit_mod._get_json(Spy(), "https://api.pullpush.io/x", {})
     assert out == {"data": []}
     assert "params" not in captured
+
+
+def test_fetch_reddit_populates_rich_fields():
+    # PullPush/official posts carry author/created_utc/link_flair_text —
+    # the Documents must expose them so records get real attribution
+    EPOCH = 1709251200  # 2024-03-01
+    fields = {"author": "rf_guru", "created_utc": EPOCH,
+              "link_flair_text": "Careers"}
+    post = {"id": "p1", "title": "Archive post one",
+            "selftext": "body one with enough content to pass "
+                        "the trivial-post filter",
+            "permalink": "/r/x/comments/p1/", **fields}
+
+    # official path
+    posts = [dict(post)]
+
+    def official(url):
+        if url.endswith(".json") and "comments" not in url:
+            return _reddit_listing(posts)
+        return _reddit_comments("p1", [])
+
+    http = FakeHTTP(routes={"https://old.reddit.com": official})
+    docs = fetch_reddit("x", limit=5, http=http, delay=0)
+    assert len(docs) == 1
+    d = docs[0]
+    assert d.author == "rf_guru"
+    assert d.posted_at == "2024-03-01"
+    assert d.tags == ["Careers"]
+    assert d.thread_id == "p1"
+    assert d.parent_id == ""
+
+    # pullpush fallback path
+    def route(url):
+        if "pullpush" in url:
+            return FakeResponse(200, json_data={
+                "data": [post], "metadata": {}, "error": None})
+        return FakeResponse(403, "blocked")
+
+    http = FakeHTTP(routes={"https": route})
+    docs = fetch_reddit("x", limit=5, http=http, delay=0)
+    d = docs[0]
+    assert d.author == "rf_guru"
+    assert d.posted_at == "2024-03-01"
+    assert d.tags == ["Careers"]
+    assert d.thread_id == "p1"
