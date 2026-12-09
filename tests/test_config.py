@@ -52,3 +52,34 @@ embed_model: BAAI/bge-m3
 """)
     with pytest.raises(ConfigError):
         load_config(p)
+
+def test_quality_defaults(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+""")
+    cfg = load_config(p)
+    assert cfg.min_chars == 200
+    assert cfg.languages == ["en"]
+    assert cfg.dedup_near_threshold == 0.97
+    assert cfg.se_api_key == ""
+
+
+def test_quality_keys_read(tmp_path):
+    p = _write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+min_chars: 50
+languages: [en, de]
+dedup_near_threshold: 0.9
+se_api_key: abc123
+""")
+    cfg = load_config(p)
+    assert cfg.min_chars == 50
+    assert cfg.languages == ["en", "de"]
+    assert cfg.dedup_near_threshold == 0.9
+    assert cfg.se_api_key == "abc123"

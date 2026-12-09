@@ -1,5 +1,5 @@
 """Config loading from YAML."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -18,6 +18,10 @@ class Config:
     embed_model: str
     data_dir: Path
     search_hybrid: bool = False
+    min_chars: int = 200
+    languages: list[str] = field(default_factory=lambda: ["en"])
+    dedup_near_threshold: float = 0.97
+    se_api_key: str = ""
 
 
 def load_config(path: str | Path) -> Config:
@@ -33,4 +37,8 @@ def load_config(path: str | Path) -> Config:
         embed_model=str(raw["embed_model"]),
         data_dir=Path(raw["data_dir"]),
         search_hybrid=bool(raw.get("search_hybrid", False)),
+        min_chars=int(raw.get("min_chars", 200)),
+        languages=list(raw.get("languages", ["en"])),
+        dedup_near_threshold=float(raw.get("dedup_near_threshold", 0.97)),
+        se_api_key=str(raw.get("se_api_key", "") or ""),
     )

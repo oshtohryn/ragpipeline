@@ -125,7 +125,10 @@ def test_run_source_end_to_end(tmp_path):
         Document(doc_id="d1", source="test-src", title="Grounding basics",
                  text="Grounding is the foundation of every RF layout. "
                       "A poor ground plane radiates and couples noise into "
-                      "sensitive traces, ruining receiver sensitivity.",
+                      "sensitive traces, ruining receiver sensitivity. "
+                      "Split planes under high speed links are a classic "
+                      "mistake: return current detours, loop area grows, "
+                      "and the trace becomes an antenna.",
                  url="https://test/src/1", collected_at="2026-12-07"),
     ]
     cfg = _config(tmp_path)
@@ -147,7 +150,9 @@ def test_ingest_file_cli(tmp_path, monkeypatch):
     md = tmp_path / "notes.md"
     md.write_text("# Amplifier design\n\nGain staging matters more than "
                   "gain itself. Every stage before the last one dominates "
-                  "the noise figure of the whole chain.\n", encoding="utf-8")
+                  "the noise figure of the whole chain, so budget the "
+                  "front end carefully before worrying about output "
+                  "swing.\n", encoding="utf-8")
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(
         f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
@@ -188,9 +193,19 @@ def test_search_all_merges_stores(tmp_path, monkeypatch, capsys):
     cfg = _config(tmp_path)
     data_dir = tmp_path / "data"
     for slug, txt in [("src-a", "alpha topic content that is long enough "
-                                "to pass the document guardrail here"),
+                                "to pass the document guardrail here, and "
+                                "long enough to clear the default "
+                                "min_chars quality filter of two hundred "
+                                "characters with room to spare, padding "
+                                "this sentence out until it clears the "
+                                "threshold comfortably"),
                       ("src-b", "beta topic content that is long enough "
-                                "to pass the document guardrail here")]:
+                                "to pass the document guardrail here, and "
+                                "long enough to clear the default "
+                                "min_chars quality filter of two hundred "
+                                "characters with room to spare, padding "
+                                "this sentence out until it clears the "
+                                "threshold comfortably")]:
         run_source([Document(doc_id="d", source=slug, title="t", text=txt,
                              collected_at="2026-12-07")],
                    cfg, data_dir, slug,
@@ -243,7 +258,9 @@ def test_run_source_resume_with_meta_checkpoint(tmp_path):
 
     run_source([Document(doc_id="d", source=slug, title="t",
                          text="irrelevant, checkpointed — this text is "
-                              "long enough to pass the guardrail minimum",
+                              "long enough to pass the guardrail minimum "
+                              "and the two-hundred-character quality "
+                              "filter that source-ingest now applies",
                          collected_at="2026-12-07")],
                cfg, data_dir, slug,
                client=FakeClient(), embedder=FakeEmbedder())
@@ -268,7 +285,9 @@ def _search_cli_env(tmp_path, monkeypatch):
     md = tmp_path / "notes.md"
     md.write_text("# Amplifier design\n\nGain staging matters more than "
                   "gain itself. Every stage before the last one dominates "
-                  "the noise figure of the whole chain.\n", encoding="utf-8")
+                  "the noise figure of the whole chain, so budget the "
+                  "front end carefully before worrying about output "
+                  "swing.\n", encoding="utf-8")
     cfg_path = tmp_path / "config.yaml"
     cfg_path.write_text(
         f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
