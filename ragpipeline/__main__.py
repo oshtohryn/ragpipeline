@@ -307,6 +307,13 @@ def cmd_search(args):
 
 
 def main(argv=None):
+    # Windows consoles default to cp1252; summaries/text can contain
+    # any unicode (Ω, –, emoji) — print as UTF-8 everywhere.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
     p = argparse.ArgumentParser(prog="ragpipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
 

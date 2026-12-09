@@ -199,3 +199,29 @@ def test_cli_ingest_stackexchange_delay_passed_through(tmp_path, monkeypatch):
               "--tagged", "antenna", "--delay", "2.5",
               "--config", str(cfg_path)])
     assert calls["fetch"]["delay"] == 2.5
+
+
+def test_main_reconfigures_streams_for_unicode(tmp_path, monkeypatch):
+    """Windows consoles default to cp1252 — main() must switch stdout and
+    stderr to UTF-8 before anything prints (summaries contain Ω, –, …)."""
+    import sys as _sys
+    from ragpipeline import __main__ as cli
+
+    calls = []
+
+    class FakeStream:
+        encoding = "cp1252"
+
+        def reconfigure(self, **kw):
+            calls.append(kw)
+
+        def write(self, *a):
+            pass
+
+    monkeypatch.setattr(_sys, "stdout", FakeStream())
+    monkeypatch.setattr(_sys, "stderr", FakeStream())
+    try:
+        cli.main([])  # no subcommand -> argparse error -> SystemExit(2)
+    except SystemExit:
+        pass
+    assert {"encoding": "utf-8", "errors": "replace"} in calls
