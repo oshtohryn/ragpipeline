@@ -94,3 +94,36 @@ def test_source_override_unifies_slug(tmp_path):
     # slug in so Document.source matches the store directory.
     docs = _fetch(tmp_path, source="yt-bhamilton")
     assert docs[0].source == "yt-bhamilton"
+
+
+def test_list_targets_sleeps_between_metadata_calls(monkeypatch):
+    # per-video metadata re-extraction hammers yt-dlp; a delay between
+    # calls keeps the channel scrape polite
+    import sys
+    import types
+    import ragpipeline.fetchers.youtube as yt
+
+    slept = []
+    monkeypatch.setattr(yt.time, "sleep", slept.append)
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            if url.endswith("/videos"):
+                return {"channel": "Chan",
+                        "entries": [{"id": "v1"}, {"id": "v2"}]}
+            return {"id": url, "title": f"V{url}", "channel": "Chan"}
+
+    monkeypatch.setitem(sys.modules, "yt_dlp",
+                        types.SimpleNamespace(YoutubeDL=FakeYDL))
+    metas = yt.list_targets(["@chan"], 2)
+    assert [m.video_id for m in metas] == ["v1", "v2"]
+    assert len(slept) >= 1

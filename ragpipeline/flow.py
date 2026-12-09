@@ -177,7 +177,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
 
 @flow(name="source-ingest")
 def run_source(documents, config: Config, data_dir: Path, slug: str,
-               client=None, embedder=None) -> None:
+               client=None, embedder=None, quality: bool = True) -> None:
     """Ingest fetched Documents (web/text/reddit) into one source store.
 
     Same staging/checkpointing as run_ingest, minus parse/figure extraction
@@ -191,12 +191,16 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
     documents = list(documents)
     for doc in documents:
         validate_document(doc)
-    from ragpipeline.quality import filter_documents
-    documents, drops = filter_documents(
-        documents, config.min_chars, config.languages)
-    for doc_id, reason in drops:
-        logger.info("[quality] dropped %s: %s", doc_id, reason)
-    logger.info("[quality] kept %d dropped %d", len(documents), len(drops))
+    if quality:
+        from ragpipeline.quality import filter_documents
+        documents, drops = filter_documents(
+            documents, config.min_chars, config.languages)
+        for doc_id, reason in drops:
+            logger.info("[quality] dropped %s: %s", doc_id, reason)
+        logger.info("[quality] kept %d dropped %d", len(documents),
+                    len(drops))
+    else:
+        logger.info("[quality] filter disabled for this source")
     logger.info("=== source-ingest start: %d documents -> %s",
                 len(documents), root)
 

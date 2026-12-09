@@ -15,12 +15,14 @@ from ragpipeline.utils import slugify
 log = logging.getLogger(__name__)
 
 
-def list_targets(targets: list[str], max_videos: int) -> list[VideoMeta]:
+def list_targets(targets: list[str], max_videos: int,
+                 delay: float = 1.0) -> list[VideoMeta]:
     """Default lister: resolve channel handles/URLs and video URLs with
     yt-dlp (flat extraction for channels, full metadata per video)."""
     import yt_dlp
 
     out: list[VideoMeta] = []
+    per_video_calls = 0
     for target in targets:
         url = target
         if url.startswith("@"):
@@ -35,7 +37,11 @@ def list_targets(targets: list[str], max_videos: int) -> list[VideoMeta]:
             if not entry.get("id"):
                 continue
             if channel:
-                # re-extract per-video metadata (flat rows lack fields)
+                # re-extract per-video metadata (flat rows lack fields);
+                # delay between calls keeps the channel scrape polite
+                if per_video_calls:
+                    time.sleep(delay)
+                per_video_calls += 1
                 with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True,
                                        "skip_download": True}) as ydl2:
                     entry = ydl2.extract_info(entry["id"], download=False)

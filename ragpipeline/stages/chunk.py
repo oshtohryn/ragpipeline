@@ -178,9 +178,11 @@ def chunk_transcript(doc: Document, book: str) -> list[Chunk]:
         text = "\n".join(cur_lines)
         start_min = (cur_start or 0) // 60
         end_min = (cur_end or cur_start or 0) // 60
-        prefix = (_fmt_window_ts(cur_start) if cur_start is not None
-                  else "")
-        heading = f"[{prefix}] {doc.title or ''}".strip()
+        if cur_start is not None:
+            heading = f"[{_fmt_window_ts(cur_start)}] {doc.title or ''}"
+        else:
+            # window opened by untimestamped lines: no bogus "[]" prefix
+            heading = doc.title or ""
         chunks.append(Chunk(
             chunk_id=f"{book}-c{len(chunks):05d}", book=book, text=text,
             page_start=start_min, page_end=max(end_min, start_min),

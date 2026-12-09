@@ -390,3 +390,60 @@ def test_run_source_carries_rich_metadata(tmp_path):
     assert h.tags == ["matching", "lma"]
     assert h.thread_id == "abc123"
     assert h.language == "en"
+
+
+def test_run_source_quality_opt_out(tmp_path):
+    # personal notes / user files go through the file path — the web
+    # quality filters must not silently empty a short note's store
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    short = Document(doc_id="d1", source="mynotes", title="Quick note",
+                     text="too short for the quality filter but still "
+                          "a perfectly good personal note",
+                     url="", collected_at="2026-12-09")
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    run_source([short], cfg, data_dir, "mynotes-qa",
+               client=FakeClient(), embedder=FakeEmbedder())
+    hits = search(data_dir / "mynotes-qa" / "gold" / "store.lance",
+                  FakeEmbedder(), "synthetic summary", k=3)
+    assert len(hits) == 0  # default: web quality filters drop it
+
+    run_source([short], cfg, data_dir, "mynotes-default",
+               client=FakeClient(), embedder=FakeEmbedder(),
+               quality=False)
+    hits = search(data_dir / "mynotes-default" / "gold" / "store.lance",
+                  FakeEmbedder(), "synthetic summary", k=3)
+    assert len(hits) == 1
+
+
+def test_cli_search_prints_title_and_author(tmp_path, monkeypatch, capsys):
+    from ragpipeline import __main__ as cli
+    import ragpipeline.flow as flow_mod
+    from ragpipeline.models import Document
+
+    monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
+    monkeypatch.setattr(cli, "build_embedder", lambda name: FakeEmbedder())
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
+        f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    doc = Document(doc_id="d1", source="se-ham-antenna", title="How to read a smith chart?",
+                   text="A smith chart maps complex impedance to reflection "
+                        "coefficient; constants of resistance and reactance "
+                        "form orthogonal grids on the chart, so any load "
+                        "can be matched by reading along those circles to "
+                        "the point where the reactance cancels.",
+                   author="carol", posted_at="2024-03-01",
+                   url="https://ham.stackexchange.com/q/42",
+                   collected_at="2026-12-09")
+    flow_mod.run_source([doc], _config(tmp_path), tmp_path / "data",
+                        "se-ham-antenna", client=FakeClient(),
+                        embedder=FakeEmbedder())
+    cli.main(["search", "synthetic summary", "--config", str(cfg_path),
+              "--book", "se-ham-antenna"])
+    out = capsys.readouterr().out
+    assert "How to read a smith chart?" in out
+    assert "carol" in out
+    assert "2024-03-01" in out

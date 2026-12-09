@@ -157,7 +157,10 @@ def cmd_ingest_file(args):
     slug = slugify(path.stem)
     doc = fetch_file(path)
     validate_document_guard(doc)
-    run_source([doc], cfg, Path(cfg.data_dir), slug, embedder=embedder)
+    # user files are exempt from web quality filters — a short personal
+    # note is the whole point of the store, not noise to drop
+    run_source([doc], cfg, Path(cfg.data_dir), slug, embedder=embedder,
+               quality=False)
 
 
 def cmd_collect(args):
@@ -176,10 +179,11 @@ def cmd_collect(args):
         "youtube": cmd_ingest_youtube,
         "book": cmd_ingest,
     }
-    ok = failed = 0
+    ok = failed = matched = 0
     for i, spec in enumerate(topic.sources):
         if args.only and spec.type != args.only:
             continue
+        matched += 1
         label = f"source {i} ({spec.type})"
         logger.info("=== topic %s: %s", topic.name, label)
         try:
@@ -191,6 +195,11 @@ def cmd_collect(args):
             logger.warning("topic: %s failed: %s", label, exc)
             print(f"[collect] {label}: failed: {exc}")
     print(f"[collect] topic {topic.name}: {ok} ok, {failed} failed")
+    if failed:
+        sys.exit(1)
+    if args.only and not matched:
+        print(f"[collect] no sources of type {args.only} in manifest")
+        sys.exit(1)
 
 
 def cmd_search(args):
@@ -252,6 +261,9 @@ def cmd_search(args):
         when = f" @{h.collected_at}" if h.collected_at else ""
         print(f"- [{h.kind} {h.score:.2f}] p{h.page_start}-{h.page_end}"
               f"{fig}{src}{when}")
+        attr = " — ".join(x for x in (h.title, h.author, h.posted_at) if x)
+        if attr:
+            print(f"  {attr}")
         print(f"  {h.summary}")
         if h.source_url:
             print(f"  {h.source_url}")

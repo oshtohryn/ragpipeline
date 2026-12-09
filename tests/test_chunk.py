@@ -141,3 +141,13 @@ def test_transcript_hour_timestamp_heading():
     chunks = chunk_transcript(_ts_doc(text), BOOK)
     assert chunks[0].heading == "[1:02:03] Video T"
     assert chunks[0].page_start == 62  # 3723 s // 60
+
+
+def test_transcript_heading_without_timestamp():
+    # a window opened by untimestamped lines must not get a "[] Title"
+    # heading — fall back to the bare title
+    from ragpipeline.models import Document
+    doc = Document(doc_id="d", source="s", title="RF Basics",
+                   text="no timestamp on this line at all\nmore text")
+    chunks = chunk_transcript(doc, "b")
+    assert chunks[0].heading == "RF Basics"

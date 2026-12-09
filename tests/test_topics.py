@@ -122,7 +122,10 @@ def test_cmd_collect_isolates_failures(tmp_path, monkeypatch, capsys):
                  "  - type: url\n    url: https://a\n"
                  "  - type: url\n    url: https://bad\n"
                  "  - type: url\n    url: https://c\n")
-    cli.main(["collect", str(p), "--config", str(cfg_path)])
+    # one failed source must not sink the rest, but the run exits 1
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["collect", str(p), "--config", str(cfg_path)])
+    assert ei.value.code == 1
     out = capsys.readouterr().out
     assert ran == ["https://a", "https://bad", "https://c"]
     assert "failed" in out and "ok" in out
@@ -148,3 +151,41 @@ def test_collect_only_filter(tmp_path, monkeypatch):
     cli.main(["collect", str(p), "--only", "reddit",
               "--config", str(cfg_path)])
     assert ran == ["reddit"]
+
+def test_cmd_collect_exits_nonzero_on_failures(tmp_path, monkeypatch):
+    from ragpipeline import __main__ as cli
+    import pytest as _pytest
+
+    def make(args):
+        if args.url.endswith("bad"):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(cli, "cmd_ingest_url", make)
+    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+    cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
+                                "llm_model: m\nembed_model: fake\n"
+                                f"data_dir: {tmp_path / 'data'}\n",
+                      name="config.yaml")
+    p = _write(tmp_path, "topic: t\nsources:\n"
+                 "  - type: url\n    url: https://bad\n")
+    with _pytest.raises(SystemExit) as ei:
+        cli.main(["collect", str(p), "--config", str(cfg_path)])
+    assert ei.value.code == 1
+
+
+def test_cmd_collect_only_bogus_type_exits_nonzero(tmp_path, monkeypatch):
+    from ragpipeline import __main__ as cli
+    import pytest as _pytest
+
+    monkeypatch.setattr(cli, "cmd_ingest_url", lambda args: None)
+    monkeypatch.setattr(cli, "build_embedder", lambda name: None)
+    cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
+                                "llm_model: m\nembed_model: fake\n"
+                                f"data_dir: {tmp_path / 'data'}\n",
+                      name="config.yaml")
+    p = _write(tmp_path, "topic: t\nsources:\n"
+                 "  - type: url\n    url: https://a\n")
+    with _pytest.raises(SystemExit) as ei:
+        cli.main(["collect", str(p), "--only", "podcast",
+                  "--config", str(cfg_path)])
+    assert ei.value.code == 1
