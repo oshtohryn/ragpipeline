@@ -298,6 +298,10 @@ dateparser==1.5.1 \
     # via
     #   htmldate
     #   prefect
+defusedxml==0.7.1 \
+    --hash=sha256:1bb3032db185915b62d7c6209c5a8792be6a32ab2fedacc84e01b52c51aa3e69 \
+    --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61
+    # via youtube-transcript-api
 deprecation==2.1.0 \
     --hash=sha256:72b3bde64e5d778694b0cf68178aed03d15e15477116add3fb773e581f9518ff \
     --hash=sha256:a10811591210e1fb0e768a8c25517cabeabcba6f0bf96564f8ff45189f90b14a
@@ -1181,6 +1185,7 @@ requests==2.34.2 \
     #   apprise
     #   docker
     #   requests-oauthlib
+    #   youtube-transcript-api
 requests-oauthlib==2.0.0 \
     --hash=sha256:7dd8a5c40426b779b0868c404bdef9768deccf22749cde15852df527e6269b36 \
     --hash=sha256:b3dffaebd884d8cd778494369603a9e7b58d29111bf6b41bdc2dcd87203af4e9
@@ -1633,3 +1638,11 @@ whenever==0.11.0 \
     --hash=sha256:fad05c67e258b932e536262fb9a33140b40402100ed40a0dcefe7234ca81c7b9 \
     --hash=sha256:fd58581c80e827d04d34503f40ac463214a37a1cb59d58d7b141619efa2749d6
     # via prefect
+youtube-transcript-api==1.2.6 \
+    --hash=sha256:5a31850bdf394ef3679c0356d681053e6f96d79fd93febdb9c8e32e69bd741a1 \
+    --hash=sha256:64d7229a1804cb217dc968e5388d178db59adb92c091867eb4b86f0a845d4fd5
+    # via ragpipeline
+yt-dlp==2026.12.6 \
+    --hash=sha256:3001cfa50c0f272c708a4c4b309fbfd0548334ae85b09d5488e338d878c62a75 \
+    --hash=sha256:68889fa4cd4a5fc89487cd0c53bb7e33ec1ec8213df249604a6a6bb7adde1992
+    # via ragpipeline

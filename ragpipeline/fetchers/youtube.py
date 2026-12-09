@@ -1,0 +1,158 @@
+"""YouTube fetcher: video metadata via yt-dlp, transcripts via
+youtube-transcript-api (no API key). Audio/Whisper is out of scope.
+
+`lister` and `transcript_fetcher` are injectables so tests never import
+yt-dlp; the defaults are thin wrappers with the same signatures.
+"""
+import json
+import logging
+import time
+
+from ragpipeline.fetchers._common import _now
+from ragpipeline.models import Document, VideoMeta
+from ragpipeline.utils import slugify
+
+log = logging.getLogger(__name__)
+
+
+def list_targets(targets: list[str], max_videos: int) -> list[VideoMeta]:
+    """Default lister: resolve channel handles/URLs and video URLs with
+    yt-dlp (flat extraction for channels, full metadata per video)."""
+    import yt_dlp
+
+    out: list[VideoMeta] = []
+    for target in targets:
+        url = target
+        if url.startswith("@"):
+            url = f"https://www.youtube.com/{url}/videos"
+        opts = {"quiet": True, "no_warnings": True, "extract_flat": True,
+                "skip_download": True}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+        entries = info.get("entries") or [info]
+        channel = info.get("channel") or ""
+        for entry in entries:
+            if not entry.get("id"):
+                continue
+            if channel:
+                # re-extract per-video metadata (flat rows lack fields)
+                with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True,
+                                       "skip_download": True}) as ydl2:
+                    entry = ydl2.extract_info(entry["id"], download=False)
+            out.append(_to_meta(entry, channel))
+            if len(out) >= max_videos:
+                break
+        if len(out) >= max_videos:
+            break
+    return out[:max_videos]
+
+
+def _to_meta(entry: dict, channel: str = "") -> VideoMeta:
+    upload = str(entry.get("upload_date") or "")
+    posted = (f"{upload[:4]}-{upload[4:6]}-{upload[6:8]}"
+              if len(upload) == 8 else "")
+    return VideoMeta(
+        video_id=entry.get("id", ""),
+        title=entry.get("title", ""),
+        url=f"https://www.youtube.com/watch?v={entry.get('id', '')}",
+        author=entry.get("channel") or channel or "",
+        posted_at=posted,
+        description=entry.get("description", "") or "")
+
+
+def fetch_transcript(video_id: str) -> list[tuple[int, str]]:
+    """Default transcript fetcher: (start_seconds, text) segments,
+    preferring English. Raises RuntimeError when no transcript exists."""
+    from youtube_transcript_api import YouTubeTranscriptApi
+
+    api = YouTubeTranscriptApi()
+    try:
+        listing = api.list(video_id)
+        transcript = None
+        try:
+            transcript = listing.find_manually_created_transcript(["en"])
+        except Exception:
+            try:
+                transcript = listing.find_generated_transcript(["en"])
+            except Exception:
+                for t in listing:
+                    transcript = t
+                    break
+        if transcript is None:
+            raise RuntimeError(f"no transcript for {video_id}")
+        fetched = transcript.fetch()
+        snippets = getattr(fetched, "snippets", fetched)
+        return [(int(sn.start), sn.text) for sn in snippets]
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"no transcript for {video_id}: {exc}") from exc
+
+
+def _fmt_ts(seconds: int) -> str:
+    seconds = int(seconds)
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h:02d}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+def fetch_youtube(targets: list[str] | None = None,
+                  channel: str | None = None,
+                  max_videos: int = 10,
+                  lister=None, transcript_fetcher=None,
+                  bronze_root=None, delay: float = 1.0) -> list[Document]:
+    """Merge targets + channel, resolve metadata, fetch transcripts.
+
+    Videos without transcripts are skipped with a warning. Returns
+    Documents with chunk_hint="transcript".
+    """
+    all_targets = list(targets or [])
+    if channel:
+        all_targets.append(channel)
+    if not all_targets:
+        raise ValueError("youtube fetch needs targets and/or channel")
+    lister = lister or list_targets
+    transcript_fetcher = transcript_fetcher or fetch_transcript
+
+    metas = lister(all_targets, max_videos)
+    if not metas:
+        return []
+
+    first = metas[0]
+    handle = (first.author or "").lstrip("@")
+    source = f"yt-{slugify(handle or first.video_id)}"
+    collected_at = _now()
+
+    docs: list[Document] = []
+    for i, meta in enumerate(metas):
+        try:
+            segments = transcript_fetcher(meta.video_id)
+        except RuntimeError as exc:
+            log.warning("[youtube] skipping %s: %s", meta.video_id, exc)
+            continue
+        if not segments:
+            log.warning("[youtube] skipping %s: empty transcript",
+                        meta.video_id)
+            continue
+        lines = [f"[{_fmt_ts(start)}] {text}" for start, text in segments]
+        text = "\n".join(lines)
+        if meta.description:
+            desc = meta.description[:500]
+            text = f"{desc}\n\n{text}"
+        if bronze_root is not None:
+            from ragpipeline.medallion import bronze_path
+            bronze_path(bronze_root, "yt-transcripts", meta.video_id,
+                        json.dumps({"video": meta.__dict__,
+                                    "segments": segments},
+                                   ensure_ascii=False))
+        docs.append(Document(
+            doc_id=f"yt-{meta.video_id}", source=source, title=meta.title,
+            text=text, url=meta.url, collected_at=collected_at,
+            author=meta.author, posted_at=meta.posted_at,
+            tags=[], thread_id="", parent_id="", language="",
+            chunk_hint="transcript"))
+        if i < len(metas) - 1:
+            time.sleep(delay)
+    return docs
