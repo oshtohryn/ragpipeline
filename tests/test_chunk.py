@@ -1,5 +1,5 @@
 from ragpipeline.models import Page
-from ragpipeline.stages.chunk import chunk_pages
+from ragpipeline.stages.chunk import chunk_pages, chunk_transcript
 
 BOOK = "testbook"
 
@@ -94,3 +94,50 @@ def test_chunk_document_ids_sequential():
 
 def test_chunk_document_empty_text():
     assert chunk_document(_doc(""), "bk") == []
+
+
+def _ts_doc(text, title="Video T"):
+    from ragpipeline.models import Document
+    return Document(doc_id="d", source="yt-x", title=title, text=text,
+                    chunk_hint="transcript")
+
+
+def test_transcript_small_doc_one_chunk():
+    lines = [f"[{m:02d}:{s:02d}] Sentence number {i} about RF layouts."
+             for i, (m, s) in enumerate([(0, 0), (0, 15), (0, 30), (0, 45),
+                                         (1, 0), (1, 20), (1, 40), (2, 0),
+                                         (2, 30), (2, 45)])]
+    chunks = chunk_transcript(_ts_doc("\n".join(lines)), BOOK)
+    assert len(chunks) == 1
+    assert chunks[0].heading == "[00:00] Video T"
+    assert chunks[0].page_start == 0
+    assert chunks[0].page_end == 2
+    assert chunks[0].chunk_id == f"{BOOK}-c00000"
+
+
+def test_transcript_big_doc_no_text_lost():
+    lines = []
+    for i in range(60):
+        m, s = divmod(i * 20, 60)
+        lines.append(f"[{m:02d}:{s:02d}] Body line {i} padded out so the "
+                     "transcript grows past the chunk target size.")
+    chunks = chunk_transcript(_ts_doc("\n".join(lines)), BOOK)
+    assert len(chunks) >= 2
+    joined = "\n".join(c.text for c in chunks)
+    for i in range(60):
+        assert f"Body line {i}" in joined
+
+
+def test_transcript_continuation_line_joins_window():
+    text = "[00:00] First timestamped line.\nThis line continues the same " \
+           "window without a timestamp.\n[00:30] Next window line."
+    chunks = chunk_transcript(_ts_doc(text), BOOK)
+    assert len(chunks) == 1
+    assert "window without a timestamp." in chunks[0].text
+
+
+def test_transcript_hour_timestamp_heading():
+    text = "[1:02:03] Hour marked line."
+    chunks = chunk_transcript(_ts_doc(text), BOOK)
+    assert chunks[0].heading == "[1:02:03] Video T"
+    assert chunks[0].page_start == 62  # 3723 s // 60

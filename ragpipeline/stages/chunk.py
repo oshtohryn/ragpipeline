@@ -123,3 +123,77 @@ def chunk_document(doc: Document, book: str) -> list[Chunk]:
             chunks.extend(_pack_paragraphs(paras, book,
                                            start_index=len(chunks)))
     return chunks
+
+_TS_RE = re.compile(r"^\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s")
+
+
+def _fmt_window_ts(sec: int) -> str:
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    if h:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+def chunk_transcript(doc: Document, book: str) -> list[Chunk]:
+    """Window chunking for timestamped transcript text.
+
+    Lines starting with `[mm:ss]` or `[h:mm:ss]` open a new window;
+    untimestamped lines append to the window they follow. Windows pack
+    to TARGET_TOKENS * CHARS_PER_TOKEN chars. Heading carries the window
+    start timestamp; page_start/page_end are the window's whole-minute
+    start/end so retrieval can cite the video position.
+    """
+    target_chars = TARGET_TOKENS * CHARS_PER_TOKEN
+
+    # group lines into (start_sec | None, [lines]) segments
+    segments: list[tuple[int | None, list[str]]] = []
+    for line in (doc.text or "").splitlines():
+        if not line.strip():
+            continue
+        m = _TS_RE.match(line)
+        if m:
+            if m.group(3) is not None:  # [h:mm:ss]
+                sec = int(m.group(1)) * 3600 + int(m.group(2)) * 60 \
+                    + int(m.group(3))
+            else:  # [mm:ss]
+                sec = int(m.group(1)) * 60 + int(m.group(2))
+            segments.append((sec, [line]))
+        elif segments:
+            segments[-1][1].append(line)
+        else:
+            segments.append((None, [line]))
+    if not segments:
+        return []
+
+    chunks: list[Chunk] = []
+    cur_start: int | None = None
+    cur_end: int | None = None
+    cur_lines: list[str] = []
+
+    def flush():
+        nonlocal cur_start, cur_end, cur_lines
+        if not cur_lines:
+            return
+        text = "\n".join(cur_lines)
+        start_min = (cur_start or 0) // 60
+        end_min = (cur_end or cur_start or 0) // 60
+        prefix = (_fmt_window_ts(cur_start) if cur_start is not None
+                  else "")
+        heading = f"[{prefix}] {doc.title or ''}".strip()
+        chunks.append(Chunk(
+            chunk_id=f"{book}-c{len(chunks):05d}", book=book, text=text,
+            page_start=start_min, page_end=max(end_min, start_min),
+            heading=heading))
+        cur_start, cur_end, cur_lines = None, None, []
+
+    for sec, lines in segments:
+        if cur_lines and sum(len(l) for l in cur_lines) >= target_chars:
+            flush()
+        if cur_start is None and sec is not None:
+            cur_start = sec
+        cur_lines.extend(lines)
+        if sec is not None:
+            cur_end = sec
+    flush()
+    return chunks

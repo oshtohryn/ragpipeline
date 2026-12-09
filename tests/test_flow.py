@@ -330,3 +330,29 @@ def test_cli_search_hybrid_config_key_default_off(tmp_path, monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "--- retrieved data" not in out
     assert "concept" in out
+
+
+def test_run_source_transcript_dispatch(tmp_path):
+    """chunk_hint='transcript' routes through chunk_transcript."""
+    import json as _json
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    slug = "yt-test"
+    doc = Document(doc_id="d", source=slug, title="Video T",
+                   text="[00:00] Alpha line padded so the transcript has "
+                        "enough content to clear the quality filter.\n"
+                        "[00:30] Beta line follows with more text here "
+                        "as well, continuing the explanation.\n"
+                        "[01:00] Gamma line closes the transcript out "
+                        "with a short summary.",
+                   chunk_hint="transcript", collected_at="2026-12-09")
+    run_source([doc], cfg, data_dir, slug,
+               client=FakeClient(), embedder=FakeEmbedder())
+    stages = data_dir / slug / "silver" / "stages"
+    chunks = _json.loads((stages / "chunks.json").read_text(
+        encoding="utf-8"))
+    assert chunks[0]["heading"] == "[00:00] Video T"
+    assert all(c["heading"].startswith("[") for c in chunks)
