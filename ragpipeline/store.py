@@ -1,4 +1,5 @@
 """Embed + LanceDB storage for knowledge records."""
+from dataclasses import MISSING
 import logging
 from pathlib import Path
 
@@ -13,7 +14,7 @@ TABLE = "chunks"
 log = logging.getLogger(__name__)
 
 # metadata columns allowed in search filters (never free-form SQL)
-_WHERE_COLUMNS = ("kind", "source", "book", "heading")
+_WHERE_COLUMNS = ("kind", "source", "book", "heading", "author")
 
 
 class Embedder:
@@ -44,6 +45,11 @@ def _empty_schema(dim: int = 1024):
         ("heading", pa.string()), ("figure_id", pa.string()),
         ("source", pa.string()), ("source_url", pa.string()),
         ("collected_at", pa.string()),
+        # rich metadata (optional; old stores predate these columns)
+        ("title", pa.string()), ("author", pa.string()),
+        ("posted_at", pa.string()), ("tags", pa.list_(pa.string())),
+        ("thread_id", pa.string()), ("parent_id", pa.string()),
+        ("language", pa.string()),
         ("vector", ldb_vector(dim)),
     ]
     return pa.schema(fields)
@@ -71,6 +77,13 @@ def _to_record(chunk: Chunk, cls: Classification,
         source=meta.get("source", ""),
         source_url=meta.get("source_url"),
         collected_at=meta.get("collected_at"),
+        title=meta.get("title", ""),
+        author=meta.get("author", ""),
+        posted_at=meta.get("posted_at", ""),
+        tags=meta.get("tags") or [],
+        thread_id=meta.get("thread_id", ""),
+        parent_id=meta.get("parent_id", ""),
+        language=meta.get("language", ""),
     )
 
 
@@ -125,8 +138,23 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
 
 def _row_to_record(row: dict) -> Record:
     """Map a LanceDB result row (which may carry vector/_distance/_relevance_score)
-    onto a Record, ignoring search-only columns."""
-    return Record(**{f: row.get(f) for f in Record.__dataclass_fields__})
+    onto a Record, ignoring search-only columns.
+
+    Rows from stores written before the rich-metadata columns lack those
+    fields; missing values map to the dataclass default ("" / []) so old
+    stores stay readable without migration.
+    """
+    out = {}
+    for name, fld in Record.__dataclass_fields__.items():
+        val = row.get(name)
+        if val is None:
+            if fld.default_factory is not MISSING:
+                val = fld.default_factory()
+            elif fld.default is not MISSING:
+                val = fld.default
+            # else: required field stored as null — keep None
+        out[name] = val
+    return Record(**out)
 
 
 def _build_where(filters: dict | None) -> str | None:

@@ -2,6 +2,8 @@ import hashlib
 import logging
 
 import lancedb
+import pyarrow as pa
+from lancedb.schema import vector as ldb_vector
 
 from ragpipeline.models import Chunk, Classification, Record
 from ragpipeline.store import (
@@ -290,3 +292,76 @@ def test_search_with_distance_orders_by_relevance(tmp_path):
     # default (no with_distance) still returns plain Records
     plain = search(db, emb, "query about alpha", k=2)
     assert plain[0].text.startswith("alpha")
+
+
+def test_store_carries_new_metadata(tmp_path):
+    db = tmp_path / "store.lance"
+    chunks = [_chunk(0, "why skin effect matters at high frequency")]
+    cls = [_cls(0, "concept", 0.8, "skin effect explainer")]
+    meta = {"source": "se-x", "source_url": "https://x/q/42",
+            "collected_at": "2026-12-09T00:00:00+00:00",
+            "title": "Why skin effect?", "author": "alice",
+            "posted_at": "2024-03-01", "tags": ["rf"],
+            "thread_id": "42", "parent_id": "", "language": "en"}
+    store_records(chunks, cls, FakeEmbedder(), db, meta=meta)
+    hit = search(db, FakeEmbedder(), "skin effect", k=1)[0]
+    assert hit.title == "Why skin effect?"
+    assert hit.author == "alice"
+    assert hit.posted_at == "2024-03-01"
+    assert hit.tags == ["rf"]
+    assert hit.thread_id == "42"
+    assert hit.language == "en"
+
+
+_OLD_SCHEMA_FIELDS = [  # pre-upgrade column set
+
+    ("chunk_id", pa.string()), ("book", pa.string()),
+    ("text", pa.string()), ("kind", pa.string()),
+    ("score", pa.float64()), ("summary", pa.string()),
+    ("page_start", pa.int64()), ("page_end", pa.int64()),
+    ("heading", pa.string()), ("figure_id", pa.string()),
+    ("source", pa.string()), ("source_url", pa.string()),
+    ("collected_at", pa.string()),
+    ("vector", ldb_vector(8)),
+]
+
+
+def test_search_old_schema_store(tmp_path):
+    """A table written before the new columns still searches; missing
+    columns map to dataclass defaults, not None."""
+    db_path = tmp_path / "store.lance"
+    db = lancedb.connect(str(db_path))
+    schema = pa.schema(_OLD_SCHEMA_FIELDS)
+    table = db.create_table(TABLE, schema=schema)
+    table.add([{
+        "chunk_id": "old-c00000", "book": "b", "text": "legacy row",
+        "kind": "concept", "score": 0.5, "summary": "legacy",
+        "page_start": 1, "page_end": 1, "heading": "", "figure_id": None,
+        "source": "old-src", "source_url": None, "collected_at": None,
+        "vector": [0.1] * 8,
+    }])
+    hits = search(db_path, FakeEmbedder(), "legacy", k=1)
+    assert len(hits) == 1
+    rec = hits[0]
+    assert rec.title == ""
+    assert rec.tags == []
+    assert rec.author == ""
+    assert rec.language == ""
+
+
+def test_filter_by_author(tmp_path):
+    db = tmp_path / "store.lance"
+    chunks = [_chunk(0, "matching networks for amplifier design"),
+              _chunk(1, "antenna feed point tuning")]
+    cls = [_cls(0, "concept", 0.7, "matching"),
+           _cls(1, "concept", 0.7, "feed")]
+    meta_by_chunk = {
+        "b-c00000": {"source": "se-x", "author": "alice"},
+        "b-c00001": {"source": "se-x", "author": "bob"},
+    }
+    store_records(chunks, cls, FakeEmbedder(), db,
+                  meta_by_chunk=meta_by_chunk)
+    assert len(search(db, FakeEmbedder(), "rf", k=5,
+                      filters={"author": "alice"})) == 1
+    assert search(db, FakeEmbedder(), "rf", k=5,
+                  filters={"author": "carol"}) == []
