@@ -18,12 +18,18 @@ log = logging.getLogger(__name__)
 def list_targets(targets: list[str], max_videos: int,
                  delay: float = 1.0) -> list[VideoMeta]:
     """Default lister: resolve channel handles/URLs and video URLs with
-    yt-dlp (flat extraction for channels, full metadata per video)."""
+    yt-dlp (flat extraction for channels, full metadata per video).
+
+    max_videos is a PER-TARGET cap: a channel handle contributes at
+    most max_videos videos, so a two-handle manifest does not starve
+    the second handle when the first one has years of uploads.
+    """
     import yt_dlp
 
     out: list[VideoMeta] = []
     per_video_calls = 0
     for target in targets:
+        got = 0
         url = target
         if url.startswith("@"):
             url = f"https://www.youtube.com/{url}/videos"
@@ -34,6 +40,8 @@ def list_targets(targets: list[str], max_videos: int,
         entries = info.get("entries") or [info]
         channel = info.get("channel") or ""
         for entry in entries:
+            if got >= max_videos:
+                break
             if not entry.get("id"):
                 continue
             if channel:
@@ -46,11 +54,8 @@ def list_targets(targets: list[str], max_videos: int,
                                        "skip_download": True}) as ydl2:
                     entry = ydl2.extract_info(entry["id"], download=False)
             out.append(_to_meta(entry, channel))
-            if len(out) >= max_videos:
-                break
-        if len(out) >= max_videos:
-            break
-    return out[:max_videos]
+            got += 1
+    return out
 
 
 def _to_meta(entry: dict, channel: str = "") -> VideoMeta:

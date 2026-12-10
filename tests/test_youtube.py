@@ -127,3 +127,40 @@ def test_list_targets_sleeps_between_metadata_calls(monkeypatch):
     metas = yt.list_targets(["@chan"], 2)
     assert [m.video_id for m in metas] == ["v1", "v2"]
     assert len(slept) >= 1
+
+
+def test_list_targets_caps_per_target(monkeypatch):
+    # a two-handle manifest with max_videos=3 must get 3 from EACH
+    # handle; a global cap would let the first handle consume all of it
+    # and starve the second (this is what killed @BHamilton in the
+    # first collect run)
+    import sys
+    import types
+    import ragpipeline.fetchers.youtube as yt
+
+    monkeypatch.setattr(yt.time, "sleep", lambda s: None)
+
+    class FakeYDL:
+        def __init__(self, opts):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def extract_info(self, url, download=False):
+            if url.endswith("/videos"):
+                chan = url.rstrip("/").split("/")[-2]
+                return {"channel": chan,
+                        "entries": [{"id": f"{chan}-v{n}"}
+                                    for n in range(25)]}
+            return {"id": url, "title": f"V{url}", "channel": "Chan"}
+
+    monkeypatch.setitem(sys.modules, "yt_dlp",
+                        types.SimpleNamespace(YoutubeDL=FakeYDL))
+    metas = yt.list_targets(["@chanA", "@chanB"], 3)
+    assert [m.video_id for m in metas] == [
+        "@chanA-v0", "@chanA-v1", "@chanA-v2",
+        "@chanB-v0", "@chanB-v1", "@chanB-v2"]
