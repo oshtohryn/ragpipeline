@@ -16,6 +16,7 @@ from ragpipeline.guardrails import GuardrailError, validate_url
 from ragpipeline.logging_setup import setup_logging
 from ragpipeline.medallion import ensure_layout, gold_store_path
 from ragpipeline.store import Embedder, format_context, search, search_hybrid
+from ragpipeline.utils import slugify
 
 logger = setup_logging(Path("ragpipeline.log"))
 
@@ -40,8 +41,13 @@ def build_embedder(model_name: str, embed_url: str = "",
 
 
 def _source_slug(url: str) -> str:
-    host = urlparse(url).netloc or "local"
-    return host.replace("www.", "").replace(".", "-")
+    """Host + path slug. Host-only would collide: five Wikipedia
+    articles share one host and would all write to the same store,
+    reusing each other's stage checkpoints."""
+    p = urlparse(url)
+    host = (p.netloc or "local").replace("www.", "").replace(".", "-")
+    path = slugify(p.path.replace("/", "-"))
+    return f"{host}-{path}" if path else host
 
 
 def _find_stores(data_dir: Path):
@@ -90,8 +96,9 @@ def cmd_crawl(args):
     if not docs:
         logger.warning("crawl fetched no pages from %s", url)
         print("no pages fetched")
-        return
+        return False
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
+    return True
 
 
 def cmd_ingest_reddit(args):
@@ -106,8 +113,9 @@ def cmd_ingest_reddit(args):
     if not docs:
         logger.warning("reddit fetch returned no usable threads")
         print("no threads fetched")
-        return
+        return False
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
+    return True
 
 
 def cmd_ingest_stackexchange(args):
@@ -128,8 +136,9 @@ def cmd_ingest_stackexchange(args):
         logger.warning("stackexchange fetch returned no questions "
                        "for %s tagged %s", args.site, args.tagged)
         print("no questions fetched")
-        return
+        return False
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
+    return True
 
 
 def cmd_ingest_youtube(args):
@@ -145,10 +154,16 @@ def cmd_ingest_youtube(args):
     if args.channel:
         slug = f"yt-{slugify(args.channel.lstrip('@'))}"
     else:
-        m = _re.search(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})",
-                       args.urls[0])
-        vid = m.group(1) if m else slugify(args.urls[0])
-        slug = f"yt-{vid}"
+        first = args.urls[0].strip()
+        m = _re.search(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})", first)
+        if m:
+            slug = f"yt-{m.group(1)}"
+        elif first.startswith("@"):
+            # handle URL ("@W2AEW"): slug from the handle, not the raw
+            # URL, so the store directory is human-meaningful
+            slug = f"yt-{slugify(first.lstrip('@'))}"
+        else:
+            slug = f"yt-{slugify(first)}"
     root = ensure_layout(Path(cfg.data_dir) / slug)
     docs = fetch_youtube(targets=args.urls, channel=args.channel,
                          max_videos=args.max_videos, bronze_root=root,
@@ -156,8 +171,9 @@ def cmd_ingest_youtube(args):
     if not docs:
         logger.warning("youtube fetch returned no transcripts")
         print("no transcripts fetched")
-        return
+        return False
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
+    return True
 
 
 def cmd_ingest_file(args):
@@ -203,9 +219,16 @@ def cmd_collect(args):
         label = f"source {i} ({spec.type})"
         logger.info("=== topic %s: %s", topic.name, label)
         try:
-            dispatch[spec.type](build_args(spec, args.config))
-            print(f"[collect] {label}: ok")
-            ok += 1
+            result = dispatch[spec.type](build_args(spec, args.config))
+            if result is False:
+                # the source fetched zero documents: an "ok" here would
+                # hide a dead fetcher (e.g. a subreddit with no archive)
+                failed += 1
+                logger.warning("topic: %s fetched no documents", label)
+                print(f"[collect] {label}: failed: no documents fetched")
+            else:
+                ok += 1
+                print(f"[collect] {label}: ok")
         except Exception as exc:
             failed += 1
             logger.warning("topic: %s failed: %s", label, exc)

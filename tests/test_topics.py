@@ -205,3 +205,26 @@ def test_build_args_delay_defaults_and_override():
     ns = build_args(SourceSpec(type="stackexchange",
                                params={"site": "x", "tagged": "y"}), "c.yaml")
     assert ns.delay == 1.0
+
+
+def test_cmd_collect_zero_docs_counts_as_failure(tmp_path, monkeypatch,
+                                                 capsys):
+    # a command that fetched zero documents returns False: collect must
+    # count it as a failure, not print "ok"
+    from ragpipeline import __main__ as cli
+
+    monkeypatch.setattr(cli, "cmd_ingest_url", lambda args: False)
+    monkeypatch.setattr(cli, "build_embedder",
+                        lambda *a, **k: types.SimpleNamespace(warm=lambda: None))
+    cfg_path = _write(tmp_path, "llm_url: http://fake/v1\n"
+                                "llm_model: m\nembed_model: fake\n"
+                                f"data_dir: {tmp_path / 'data'}\n",
+                      name="config.yaml")
+    p = _write(tmp_path, "topic: t\nsources:\n"
+                 "  - type: url\n    url: https://a\n")
+    with pytest.raises(SystemExit) as ei:
+        cli.main(["collect", str(p), "--config", str(cfg_path)])
+    assert ei.value.code == 1
+    out = capsys.readouterr().out
+    assert "failed: no documents fetched" in out
+    assert "0 ok, 1 failed" in out

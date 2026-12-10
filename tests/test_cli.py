@@ -225,3 +225,68 @@ def test_main_reconfigures_streams_for_unicode(tmp_path, monkeypatch):
     except SystemExit:
         pass
     assert {"encoding": "utf-8", "errors": "replace"} in calls
+
+
+def test_source_slug_includes_path():
+    # host-only slugs collide: five Wikipedia articles share one host
+    # and would write to the same store, reusing each other's checkpoints
+    from ragpipeline import __main__ as cli
+    assert cli._source_slug(
+        "https://en.wikipedia.org/wiki/RF_engineering") == \
+        "en-wikipedia-org-wiki-rf-engineering"
+    assert cli._source_slug(
+        "https://www.microwaves101.com/encyclopedia") == \
+        "microwaves101-com-encyclopedia"
+    assert cli._source_slug("https://example.com") == "example-com"
+    assert cli._source_slug("https://example.com/a/b") == "example-com-a-b"
+
+
+def test_cli_ingest_youtube_handle_url_slug(tmp_path, monkeypatch):
+    from ragpipeline import __main__ as cli
+    import ragpipeline.fetchers.youtube as yt_mod
+    import ragpipeline.flow as flow_mod
+
+    calls = {}
+    monkeypatch.setattr(yt_mod, "fetch_youtube",
+                        lambda **kw: calls.update(kw) or [_doc()])
+    monkeypatch.setattr(flow_mod, "run_source",
+                        lambda docs, cfg, data_dir, slug, **kw:
+                        calls.update(run=(slug, len(docs))))
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
+
+    cfg_path = _cfg(tmp_path)
+    cli.main(["ingest-youtube", "@W2AEW",
+              "--max-videos", "3", "--config", str(cfg_path)])
+    assert calls["bronze_root"].name == "yt-w2aew"
+    assert calls["run"][0] == "yt-w2aew"
+    assert calls["source"] == "yt-w2aew"
+
+
+def test_zero_doc_commands_return_false(tmp_path, monkeypatch, capsys):
+    # cmd_collect counts a False return as a failure: a source that
+    # fetched nothing must not report "ok"
+    import argparse
+    from ragpipeline import __main__ as cli
+    import ragpipeline.fetchers.sitemap as sm_mod
+    import ragpipeline.fetchers.reddit as rd_mod
+    import ragpipeline.fetchers.youtube as yt_mod
+
+    monkeypatch.setattr(sm_mod, "crawl_site", lambda *a, **kw: [])
+    monkeypatch.setattr(rd_mod, "fetch_reddit", lambda *a, **kw: [])
+    monkeypatch.setattr(yt_mod, "fetch_youtube", lambda **kw: [])
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
+    cfg = _cfg(tmp_path)
+
+    def ns(**kw):
+        return argparse.Namespace(config=str(cfg), **kw)
+
+    assert cli.cmd_crawl(ns(url="https://a.example.com/x",
+                            max_pages=5, delay=0)) is False
+    assert cli.cmd_ingest_reddit(ns(subreddit="RFEC", limit=5,
+                                    sort="top", delay=0)) is False
+    assert cli.cmd_ingest_youtube(ns(urls=["@w2aew"], channel="",
+                                     max_videos=3)) is False
+    out = capsys.readouterr().out
+    assert "no pages fetched" in out
+    assert "no threads fetched" in out
+    assert "no transcripts fetched" in out
