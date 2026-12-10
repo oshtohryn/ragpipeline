@@ -21,11 +21,18 @@ def setup_logging(log_path: Path, name: str = "ragpipeline",
     log_path = Path(log_path)
     log_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # file handler: attach once per path
-    have_file = any(
-        isinstance(h, logging.FileHandler)
-        and getattr(h, "baseFilename", None) == str(log_path.resolve())
-        for h in logger.handlers)
+    # file handler: exactly one at a time. A collect run opens a run.log
+    # per source on the same logger; without removing the previous one,
+    # handlers pile up and every log receives every source's records.
+    target = str(log_path.resolve())
+    have_file = False
+    for h in list(logger.handlers):
+        if isinstance(h, logging.FileHandler):
+            if getattr(h, "baseFilename", None) == target:
+                have_file = True
+            else:
+                logger.removeHandler(h)
+                h.close()
     if not have_file:
         fh = logging.FileHandler(log_path, encoding="utf-8")
         fh.setFormatter(logging.Formatter(_FORMAT))

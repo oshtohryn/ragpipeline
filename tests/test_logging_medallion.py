@@ -42,3 +42,27 @@ def test_silver_gold_helpers(tmp_path):
     assert silver_dir(root).name == "silver"
     assert gold_dir(root).name == "gold"
     assert (gold_dir(root) / "figures").is_dir()
+
+
+def test_setup_logging_switches_run_log(tmp_path):
+    # collect opens a run.log per source on the shared logger; the old
+    # file handler must be closed, not accumulated, or every log ends up
+    # receiving every source's records
+    logger = setup_logging(tmp_path / "src-a" / "run.log",
+                           name="ragpipeline.test2")
+    logger.info("record from a")
+    setup_logging(tmp_path / "src-b" / "run.log",
+                  name="ragpipeline.test2")
+    logger.info("record from b")
+    for h in logger.handlers:
+        h.flush()
+    file_handlers = [h for h in logger.handlers
+                     if isinstance(h, logging.FileHandler)]
+    assert len(file_handlers) == 1
+    assert file_handlers[0].baseFilename == str(
+        (tmp_path / "src-b" / "run.log").resolve())
+    a = (tmp_path / "src-a" / "run.log").read_text(encoding="utf-8")
+    b = (tmp_path / "src-b" / "run.log").read_text(encoding="utf-8")
+    assert "record from a" in a
+    assert "record from a" not in b
+    assert "record from b" in b
