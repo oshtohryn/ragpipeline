@@ -38,14 +38,29 @@ def _figure_captions(figures: list[Figure], chunk: Chunk) -> str:
 
 
 def classify_and_rank(chunks: list[Chunk], figures: list[Figure],
-                      client: LLMClient, progress=None) -> list[Classification]:
-    results: list[Classification] = []
+                      client: LLMClient, progress=None,
+                      workers: int = 1) -> list[Classification]:
+    """Classify every chunk via the LLM.
+
+    workers > 1 fans the calls out over a thread pool: the local
+    llama-server batches concurrent requests, and a 160-chunk source is
+    otherwise ~an hour of one-at-a-time calls. Results keep chunk order
+    (ThreadPoolExecutor.map preserves input order).
+    """
     total = len(chunks)
-    for i, chunk in enumerate(chunks):
+
+    def _one(i_chunk):
+        i, chunk = i_chunk
         text = chunk.text[:MAX_CHUNK_CHARS]
         user = PROMPT_TEMPLATE.format(text=text) + _figure_captions(figures, chunk)
         payload = client.chat_json(SYSTEM, user)
-        results.append(parse_classification(payload, chunk.chunk_id))
+        cls = parse_classification(payload, chunk.chunk_id)
         if progress:
             progress(i + 1, total)
-    return results
+        return cls
+
+    if workers > 1 and total > 1:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(_one, enumerate(chunks)))
+    return [_one(ic) for ic in enumerate(chunks)]

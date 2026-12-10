@@ -148,7 +148,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             logger.info("[classify] classifying %d chunks via %s",
                         len(chunks), config.llm_url)
             cls = classify_and_rank(
-                chunks, figures, client,
+                chunks, figures, client, workers=4,
                 progress=lambda step, total: progress.update(
                     cls_bar, total=total, completed=step))
             save_stage(root, "classifications", [asdict(c) for c in cls])
@@ -270,7 +270,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             figures = [f for doc in documents for f in (doc.images or [])]
             logger.info("[classify] classifying %d chunks", len(chunks))
             cls = classify_and_rank(
-                chunks, figures, client,
+                chunks, figures, client, workers=4,
                 progress=lambda step, total: progress.update(
                     cls_bar, total=total, completed=step))
             save_stage(root, "classifications", [asdict(c) for c in cls])

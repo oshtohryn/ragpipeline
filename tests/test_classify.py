@@ -77,3 +77,19 @@ def test_prompt_covers_mixed_content_types():
     prompt = client.prompts[0][1]
     assert "Q&A" in prompt
     assert "video transcript" in prompt
+
+
+def test_parallel_workers_preserve_chunk_order():
+    # ThreadPoolExecutor.map keeps input order; the flow relies on
+    # classifications aligning 1:1 with chunks
+    chunks = [_chunk(i, text=f"chunk {i} body text") for i in range(8)]
+
+    class EchoClient:
+        def chat_json(self, system, user, max_tokens=300):
+            passage = user.split("Passage:\n", 1)[1]
+            return {"kind": "concept", "score": 0.5,
+                    "summary": passage.splitlines()[0]}
+
+    out = classify_and_rank(chunks, [], EchoClient(), workers=4)
+    assert [c.chunk_id for c in out] == [c.chunk_id for c in chunks]
+    assert [c.summary for c in out] == [ch.text for ch in chunks]
