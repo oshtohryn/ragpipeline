@@ -2,7 +2,7 @@ import logging
 from pathlib import Path
 
 from ragpipeline.logging_setup import setup_logging
-from ragpipeline.medallion import ensure_layout, bronze_path, silver_dir, gold_dir
+from ragpipeline.medallion import ensure_layout, bronze_path
 
 
 def test_setup_logging_writes_run_log(tmp_path):
@@ -37,11 +37,11 @@ def test_bronze_path_writes_raw_snapshot(tmp_path):
     assert "example-com" in p.name or "a" in p.name
 
 
-def test_silver_gold_helpers(tmp_path):
+def test_ensure_layout_creates_medallion_tree(tmp_path):
     root = ensure_layout(tmp_path / "src-z")
-    assert silver_dir(root).name == "silver"
-    assert gold_dir(root).name == "gold"
-    assert (gold_dir(root) / "figures").is_dir()
+    assert (root / "bronze").is_dir()
+    assert (root / "silver" / "stages").is_dir()
+    assert (root / "gold" / "figures").is_dir()
 
 
 def test_setup_logging_switches_run_log(tmp_path):

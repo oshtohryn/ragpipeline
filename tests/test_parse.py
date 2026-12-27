@@ -23,16 +23,6 @@ def test_parse_synthetic_pdf_page_count_and_text(tmp_path):
     assert pages[1].text.startswith("Second page")
 
 
-def test_sparse_page_flagged(tmp_path):
-    pdf = _pdf(tmp_path, [
-        {"text": "Body text page with plenty of characters to be non-sparse."},
-        {"image": True},
-    ])
-    pages = parse_pdf(pdf)
-    assert pages[0].sparse is False
-    assert pages[1].sparse is True
-
-
 def test_headings_detected(tmp_path):
     pdf = _pdf(tmp_path, [
         {"text": "IMPEDANCE MATCHING\nMatching networks transform impedances "

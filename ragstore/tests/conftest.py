@@ -8,7 +8,14 @@ from pathlib import Path
 import lancedb
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+# importlib mode doesn't auto-insert test dirs on sys.path (prepend mode
+# did); make this dir and the package root importable explicitly. Append,
+# never insert(0): the repo's ragstore/ directory would otherwise shadow
+# the editable-installed src-layout package as a namespace.
+for _p in (str(Path(__file__).resolve().parent),
+           str(Path(__file__).resolve().parents[2])):
+    if _p not in sys.path:
+        sys.path.append(_p)
 
 from helpers import Fake8  # noqa: E402
 from ragpipeline.models import Chunk, Classification  # noqa: E402

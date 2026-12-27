@@ -7,7 +7,6 @@ class Page:
     page_no: int
     text: str
     headings: list[str]
-    sparse: bool
 
 
 @dataclass

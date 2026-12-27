@@ -1,10 +1,5 @@
-"""Shared fetcher helpers."""
-import re
+"""Shared fetcher helpers: UTC timestamps + one httpx client factory."""
 from datetime import datetime, timezone
-from urllib.parse import urlparse
-
-from ragpipeline.models import Document
-from ragpipeline.utils import slugify
 
 
 def _now():

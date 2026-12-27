@@ -5,7 +5,7 @@ BOOK = "testbook"
 
 
 def _page(no, text, headings=None):
-    return Page(page_no=no, text=text, headings=headings or [], sparse=False)
+    return Page(page_no=no, text=text, headings=headings or [])
 
 
 def _para(n_words, word="word"):

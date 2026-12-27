@@ -60,8 +60,8 @@ def test_resume_skips_completed_stage(tmp_path):
 
     # pre-write a valid parse.json checkpoint
     fake_pages = [Page(page_no=1, text="pre-parsed page content that is long "
-                                       "enough to not be sparse at all.",
-                       headings=[], sparse=False)]
+                                       "enough text to pass quality filters.",
+                       headings=[])]
     (book_dir / "silver" / "stages" / "parse.json").write_text(
         json.dumps([asdict(p) for p in fake_pages]), encoding="utf-8")
 

@@ -48,19 +48,15 @@ from ragpipeline.utils import slugify
 logger = logging.getLogger("ragpipeline")
 
 
-def _stages_dir(root: Path) -> Path:
-    return silver_stages_dir(root)
-
-
 def save_stage(root: Path, name: str, data) -> None:
-    d = _stages_dir(root)
+    d = silver_stages_dir(root)
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{name}.json").write_text(
         json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
 def load_stage(root: Path, name: str):
-    p = _stages_dir(root) / f"{name}.json"
+    p = silver_stages_dir(root) / f"{name}.json"
     if not p.exists():
         return None
     try:
@@ -69,6 +65,14 @@ def load_stage(root: Path, name: str):
         logger.warning("corrupt stage checkpoint %s: %s — will re-run stage",
                        p, e)
         return None
+
+
+def _reconstruct(cls, data):
+    """Rebuild a dataclass from checkpoint JSON, ignoring keys the class
+    no longer declares — adding/removing fields never breaks resume on
+    checkpoints written by older versions."""
+    fields = cls.__dataclass_fields__
+    return cls(**{k: v for k, v in data.items() if k in fields})
 
 
 @flow(name="book-ingest")
@@ -102,7 +106,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             cached = load_stage(root, "parse")
             if cached is not None:
                 logger.info("[parse] checkpoint found, skipping")
-                return [Page(**c) for c in cached]
+                return [_reconstruct(Page, c) for c in cached]
             logger.info("[parse] extracting text from %s", pdf_path.name)
             pages = parse_pdf(
                 pdf_path,
@@ -117,7 +121,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             cached = load_stage(root, "figures")
             if cached is not None:
                 logger.info("[figures] checkpoint found, skipping")
-                return [Figure(**c) for c in cached]
+                return [_reconstruct(Figure, c) for c in cached]
             logger.info("[figures] extracting figures")
             figs = extract_figures(
                 pdf_path, book, gold_figures_dir(root), pages,
@@ -132,7 +136,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             cached = load_stage(root, "chunks")
             if cached is not None:
                 logger.info("[chunks] checkpoint found, skipping")
-                return [Chunk(**c) for c in cached]
+                return [_reconstruct(Chunk, c) for c in cached]
             chunks = chunk_pages(pages, book)
             progress.update(chunk_bar, total=len(chunks), completed=len(chunks))
             save_stage(root, "chunks", [asdict(c) for c in chunks])
@@ -144,7 +148,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             cached = load_stage(root, "classifications")
             if cached is not None:
                 logger.info("[classify] checkpoint found, skipping")
-                return [Classification(**c) for c in cached]
+                return [_reconstruct(Classification, c) for c in cached]
             logger.info("[classify] classifying %d chunks via %s",
                         len(chunks), config.llm_url)
             cls = classify_and_rank(
@@ -223,7 +227,8 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                 # before reconstructing Chunk objects
                 meta_by_chunk = {c["chunk_id"]: c.pop("_meta", None)
                                  for c in cached}
-                return ([Chunk(**c) for c in cached], meta_by_chunk)
+                return ([_reconstruct(Chunk, c) for c in cached],
+                        meta_by_chunk)
             # chunk each document separately so every chunk maps to its
             # source document exactly; renumber chunk_ids globally
             chunks = []
@@ -266,7 +271,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             cached = load_stage(root, "classifications")
             if cached is not None:
                 logger.info("[classify] checkpoint found, skipping")
-                return [Classification(**c) for c in cached]
+                return [_reconstruct(Classification, c) for c in cached]
             figures = [f for doc in documents for f in (doc.images or [])]
             logger.info("[classify] classifying %d chunks", len(chunks))
             cls = classify_and_rank(

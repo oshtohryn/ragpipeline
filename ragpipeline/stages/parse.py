@@ -5,7 +5,6 @@ import pymupdf
 
 from ragpipeline.models import Page
 
-SPARSE_CHARS = 50
 HEADING_MAX_LEN = 80
 
 
@@ -44,7 +43,6 @@ def parse_pdf(pdf_path: Path, progress=None) -> list[Page]:
             page_no=i + 1,
             text=text,
             headings=headings,
-            sparse=len(text.strip()) < SPARSE_CHARS,
         ))
         if progress:
             progress(i + 1, total)

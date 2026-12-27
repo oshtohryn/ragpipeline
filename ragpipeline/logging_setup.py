@@ -48,7 +48,3 @@ def setup_logging(log_path: Path, name: str = "ragpipeline",
         logger.addHandler(ch)
 
     return logger
-
-
-def get_logger(name: str = "ragpipeline") -> logging.Logger:
-    return logging.getLogger(name)

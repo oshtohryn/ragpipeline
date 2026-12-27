@@ -17,14 +17,6 @@ def bronze_dir(root: Path) -> Path:
     return Path(root) / "bronze"
 
 
-def silver_dir(root: Path) -> Path:
-    return Path(root) / "silver"
-
-
-def gold_dir(root: Path) -> Path:
-    return Path(root) / "gold"
-
-
 def silver_stages_dir(root: Path) -> Path:
     return Path(root) / "silver" / "stages"
 

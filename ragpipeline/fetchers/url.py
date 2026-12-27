@@ -1,22 +1,7 @@
-"""Shared fetcher helpers."""
-import re
-from datetime import datetime, timezone
-from urllib.parse import urlparse
-
+"""Fetchers for single web pages and local files."""
+from ragpipeline.fetchers._common import _http_client, _now
 from ragpipeline.models import Document
 from ragpipeline.utils import slugify
-
-
-def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _http_client(http=None):
-    if http is not None:
-        return http
-    import httpx
-    return httpx.Client(follow_redirects=True, verify=False,
-                        headers={"User-Agent": "ragpipeline/0.2 (local research)"})
 
 
 def extract_html(html: str) -> tuple[str, str]:
