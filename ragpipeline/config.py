@@ -34,6 +34,9 @@ class Config:
     # passages per classification prompt — batching is the cheapest
     # speed/token win on ingest (fewer round-trips to llama-server)
     classify_batch_size: int = 8
+    # small-to-big retrieval: neighbours added around each search hit.
+    # 0 = off; the CLI --expand flag overrides per run
+    expand_context: int = 0
     # optional cross-encoder for search reranking (e.g.
     # BAAI/bge-reranker-base); empty disables reranking
     rerank_model: str = ""
@@ -60,5 +63,6 @@ def load_config(path: str | Path) -> Config:
         embed_dim=int(raw.get("embed_dim", 1024) or 1024),
         embed_batch_size=int(raw.get("embed_batch_size", 32) or 32),
         classify_batch_size=int(raw.get("classify_batch_size", 8) or 8),
+        expand_context=int(raw.get("expand_context", 0) or 0),
         rerank_model=str(raw.get("rerank_model", "") or ""),
     )

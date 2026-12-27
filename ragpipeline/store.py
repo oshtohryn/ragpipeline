@@ -355,6 +355,48 @@ def search(db_path: Path, embedder, query: str, k: int = 8,
     return out
 
 
+def _chunk_index(chunk_id: str):
+    """'rf-circuit-design-c00042' -> 42; None when the id has no counter."""
+    try:
+        return int(chunk_id.rsplit("-c", 1)[-1])
+    except (ValueError, IndexError):
+        return None
+
+
+def expand_context(db_path: Path, records: list[Record], n: int = 1) -> list[Record]:
+    """Small-to-big retrieval: surround each hit with its neighbouring
+    chunks from the SAME source so the consumer model reads continuity
+    instead of isolated fragments. n <= 0 returns the records untouched.
+
+    Neighbours are looked up by chunk-id counter within one table query
+    per distinct source (cached across hits), never across sources: a
+    book's chapter end must not bleed into the next document's start.
+    """
+    if n <= 0 or not records:
+        return records
+    db = lancedb.connect(str(db_path))
+    if not db.table_exists([TABLE]):
+        return records
+    table = db.open_table(TABLE)
+    # one full scan per expand call: stores are book-sized, and the
+    # neighbour map is cached per source across hits
+    by_source: dict[str, dict[int, str]] = {}
+    for r in table.to_arrow().to_pylist():
+        idx = _chunk_index(r["chunk_id"])
+        if idx is not None:
+            by_source.setdefault(r.get("source") or "", {})[idx] = r["text"]
+    out = []
+    for rec in records:
+        idx = _chunk_index(rec.chunk_id)
+        src = rec.source or ""
+        by_idx = by_source.get(src, {})
+        parts = [by_idx.get(j) for j in range(idx - n, idx + n + 1)
+                 if j in by_idx] if idx is not None else [rec.text]
+        rec.text = "\n".join(p for p in parts if p) or rec.text
+        out.append(rec)
+    return out
+
+
 def format_context(records: list[Record], max_chars: int = 6000) -> str:
     """Render records as delimited, injection-hygiene-wrapped context.
 

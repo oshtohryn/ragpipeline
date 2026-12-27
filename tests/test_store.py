@@ -10,7 +10,7 @@ from lancedb.schema import vector as ldb_vector
 from ragpipeline.models import Chunk, Classification, Record
 from ragpipeline.store import (
     TABLE, Embedder, _build_where, _row_to_record, dedup_records,
-    format_context, search, search_hybrid, store_records,
+    expand_context, format_context, search, search_hybrid, store_records,
 )
 
 
@@ -645,3 +645,44 @@ def test_local_embedder_encodes_in_batches():
     out = e.embed([f"t{i}" for i in range(10)])
     assert calls == [4, 4, 2]
     assert len(out) == 10
+
+
+def test_expand_context_surrounds_hit_with_neighbours(tmp_path):
+    db = tmp_path / "store.lance"
+    chunks = [_chunk(i, f"text {i}") for i in range(5)]
+    cls = [_cls(i, "concept", 0.9 - i * 0.1, f"sum {i}") for i in range(5)]
+    store_records(chunks, cls, FakeEmbedder(), db)
+    # the store embeds summary+text; query in that shape for a hit
+    hits = search(db, FakeEmbedder(), "sum 2\ntext 2", k=1)
+    assert len(hits) == 1 and hits[0].text.startswith("text 2")
+    expanded = expand_context(db, hits, n=1)
+    # small-to-big: the hit now carries its neighbouring chunks
+    assert "text 1" in expanded[0].text
+    assert "text 3" in expanded[0].text
+    assert expanded[0].text.index("text 1") < expanded[0].text.index("text 2")
+
+
+def test_expand_context_zero_is_identity(tmp_path):
+    db = tmp_path / "store.lance"
+    chunks = [_chunk(i, f"text {i}") for i in range(3)]
+    cls = [_cls(i, "concept", 0.9, f"sum {i}") for i in range(3)]
+    store_records(chunks, cls, FakeEmbedder(), db)
+    hits = search(db, FakeEmbedder(), "text 1", k=1)
+    assert expand_context(db, hits, n=0)[0].text == hits[0].text
+
+
+def test_expand_context_does_not_cross_sources(tmp_path):
+    db = tmp_path / "store.lance"
+    chunks = [_chunk(0, "src a text 0"), _chunk(1, "src b text 1"),
+              _chunk(2, "src b text 2")]
+    cls = [_cls(0, "concept", 0.9, "s0"), _cls(1, "concept", 0.8, "s1"),
+           _cls(2, "concept", 0.7, "s2")]
+    meta_by_chunk = {c.chunk_id: {"source": "a" if c.chunk_id.endswith("00000")
+                                  else "b"} for c in chunks}
+    store_records(chunks, cls, FakeEmbedder(), db, meta_by_chunk=meta_by_chunk)
+    hits = search(db, FakeEmbedder(), "s2\nsrc b text 2", k=1)
+    expanded = expand_context(db, hits, n=1)
+    # c2's index neighbour is c1 (same source) — but c0 (other source)
+    # must not leak in even though its index is adjacent
+    assert "src b text 1" in expanded[0].text
+    assert "src a text 0" not in expanded[0].text

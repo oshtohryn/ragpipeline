@@ -15,8 +15,8 @@ from ragpipeline.config import load_config
 from ragpipeline.guardrails import GuardrailError, validate_url
 from ragpipeline.logging_setup import setup_logging
 from ragpipeline.medallion import ensure_layout, gold_store_path
-from ragpipeline.store import (build_embedder, format_context, search,
-                               search_hybrid)
+from ragpipeline.store import (build_embedder, expand_context,
+                               format_context, search, search_hybrid)
 from ragpipeline.utils import slugify
 
 logger = setup_logging(Path("ragpipeline.log"))
@@ -253,6 +253,8 @@ def cmd_search(args):
     if args.source:
         filters["source"] = args.source
     hybrid = args.hybrid if args.hybrid is not None else cfg.search_hybrid
+    expand_n = (args.expand if args.expand is not None
+                else cfg.expand_context)
 
     if args.all:
         stores = _find_stores(data_dir)
@@ -267,8 +269,14 @@ def cmd_search(args):
         hits = []
         for db in stores:
             try:
-                hits.extend(search(db, embedder, args.query, k=pool,
-                                   with_distance=True, filters=filters or None))
+                store_hits = search(db, embedder, args.query, k=pool,
+                                    with_distance=True,
+                                    filters=filters or None)
+                if expand_n > 0:
+                    # small-to-big: expand inside the owning store, before
+                    # cross-store ranking (records carry no db path)
+                    expand_context(db, [r for _, r in store_hits], expand_n)
+                hits.extend(store_hits)
             except Exception as e:  # one corrupt store must not kill search
                 logger.warning("skipping store %s: %s", db, e)
         # rank across stores by vector distance (lower = more relevant);
@@ -302,6 +310,10 @@ def cmd_search(args):
         print("no results")
         return
     records = _rerank_records(cfg, args.query, hits)[: args.k]
+    if expand_n > 0 and not args.all:
+        # small-to-big: retrieval matches small chunks; the consumer model
+        # reads continuity around each hit
+        records = expand_context(db, records, expand_n)
     if args.format_context:
         print(format_context(records))
         return
@@ -408,6 +420,10 @@ def main(argv=None):
     ps.add_argument("--format-context", action="store_true",
                     dest="format_context",
                     help="print delimited injection-hygiene context")
+    ps.add_argument("--expand", type=int, default=None,
+                    help="small-to-big: surround each hit with N neighbouring "
+                         "chunks from the same source (overrides "
+                         "expand_context in config)")
     ps.set_defaults(func=cmd_search)
 
     args = p.parse_args(argv)
