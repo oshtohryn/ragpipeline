@@ -142,18 +142,22 @@ def test_build_embedder_cached_and_warm(monkeypatch):
 
 
 def test_build_embedder_remote_cached(monkeypatch):
-    from ragpipeline import __main__ as cli
-    cli._EMBEDDERS.clear()
-    e1 = cli.build_embedder("nomic-embed", "http://fake/v1", 768)
-    e2 = cli.build_embedder("nomic-embed", "http://fake/v1", 768)
-    from ragpipeline.store import HttpEmbedder
+    from ragpipeline.store import (HttpEmbedder, Embedder, _EMBEDDERS,
+                                   build_embedder)
+    _EMBEDDERS.clear()
+    e1 = build_embedder("nomic-embed", "http://fake/v1", 768)
+    e2 = build_embedder("nomic-embed", "http://fake/v1", 768)
     assert isinstance(e1, HttpEmbedder)
     assert e1.vector_dim == 768
     assert e1 is e2
     # different url -> different instance even for the same model name
-    e3 = cli.build_embedder("nomic-embed", "http://other/v1", 768)
+    e3 = build_embedder("nomic-embed", "http://other/v1", 768)
     assert e3 is not e1
-    cli._EMBEDDERS.clear()
+    # empty url -> local sentence-transformers embedder, also cached
+    l1 = build_embedder("bge-m3", "", 1024)
+    l2 = build_embedder("bge-m3", "", 1024)
+    assert isinstance(l1, Embedder) and l1 is l2
+    _EMBEDDERS.clear()
 
 
 def test_cli_ingest_reddit_delay_passed_through(tmp_path, monkeypatch):

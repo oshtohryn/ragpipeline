@@ -36,7 +36,7 @@ from ragpipeline.medallion import (
     ensure_layout, gold_figures_dir, gold_store_path, silver_stages_dir,
 )
 from ragpipeline.models import Chunk, Classification, Figure, Page
-from ragpipeline.store import Embedder, store_records
+from ragpipeline.store import build_embedder, store_records
 from ragpipeline.stages.chunk import (
     chunk_document, chunk_pages, chunk_transcript,
 )
@@ -92,7 +92,8 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
     if client is None:
         client = LLMClient(config)
     if embedder is None:
-        embedder = Embedder(config.embed_model)
+        embedder = build_embedder(config.embed_model, config.embed_url,
+                                  config.embed_dim, config.embed_batch_size)
 
     from rich.progress import Progress
     with Progress() as progress:
@@ -211,7 +212,8 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
     if client is None:
         client = LLMClient(config)
     if embedder is None:
-        embedder = Embedder(config.embed_model)
+        embedder = build_embedder(config.embed_model, config.embed_url,
+                                  config.embed_dim, config.embed_batch_size)
 
     from rich.progress import Progress
     with Progress() as progress:

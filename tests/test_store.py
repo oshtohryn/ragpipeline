@@ -1,6 +1,8 @@
 import hashlib
+import json
 import logging
 
+import httpx
 import lancedb
 import pyarrow as pa
 from lancedb.schema import vector as ldb_vector
@@ -606,3 +608,40 @@ def test_ensure_fts_index_idempotent(tmp_path):
     assert ensure_fts_index(table) is True
     assert ensure_fts_index(table) is True
     assert len(table.list_indices()) == 1  # no second index built
+
+
+def test_http_embedder_splits_large_payloads():
+    """Pipeline-side twin of the SDK test: batching bounds one request."""
+    from ragpipeline.store import HttpEmbedder
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(len(body["input"]))
+        return httpx.Response(200, json={"data": [
+            {"index": i, "embedding": [0.1, 0.2, 0.3, 0.4]}
+            for i in range(len(body["input"]))]})
+
+    e = HttpEmbedder("http://x/v1", "m", dim=4, batch_size=4,
+                     client=httpx.Client(transport=httpx.MockTransport(handler)))
+    out = e.embed([f"t{i}" for i in range(10)])
+    assert seen == [4, 4, 2]
+    assert len(out) == 10
+
+
+def test_local_embedder_encodes_in_batches():
+    """sentence-transformers path: encode() is called per batch too."""
+    import numpy as np
+    from ragpipeline.store import Embedder
+
+    calls = []
+
+    class FakeST:
+        def encode(self, texts, **kw):
+            calls.append(len(texts))
+            return np.zeros((len(texts), 4))
+
+    e = Embedder("m", batch_size=4, st=FakeST())
+    out = e.embed([f"t{i}" for i in range(10)])
+    assert calls == [4, 4, 2]
+    assert len(out) == 10

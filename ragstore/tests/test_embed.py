@@ -66,3 +66,37 @@ def test_embed_empty_texts():
     emb = HttpEmbedder("http://x/v1", "bge-m3",
                        client=_client(_ok_handler))
     assert emb.embed([]) == []
+
+def test_http_embedder_splits_large_payloads():
+    """One embed() call with more texts than the batch size sends several
+    smaller requests — a single giant payload used to OOM the server."""
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(len(body["input"]))
+        return httpx.Response(200, json={"data": [
+            {"index": i, "embedding": [0.1, 0.2, 0.3, 0.4]}
+            for i in range(len(body["input"]))]})
+
+    e = HttpEmbedder("http://x/v1", "m", batch_size=4,
+                     client=httpx.Client(transport=httpx.MockTransport(handler)))
+    out = e.embed([f"t{i}" for i in range(10)])
+    assert seen == [4, 4, 2]
+    assert len(out) == 10
+
+
+def test_http_embedder_single_request_under_limit():
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(len(body["input"]))
+        return httpx.Response(200, json={"data": [
+            {"index": i, "embedding": [0.1, 0.2, 0.3, 0.4]}
+            for i in range(len(body["input"]))]})
+
+    e = HttpEmbedder("http://x/v1", "m", batch_size=32,
+                     client=httpx.Client(transport=httpx.MockTransport(handler)))
+    e.embed([f"t{i}" for i in range(10)])
+    assert seen == [10]

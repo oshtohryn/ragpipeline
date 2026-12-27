@@ -27,11 +27,12 @@ class HttpEmbedder:
     """
 
     def __init__(self, base_url: str, model: str, dim: int = 1024,
-                 timeout: float = 60.0, client=None):
+                 timeout: float = 60.0, client=None, batch_size: int = 32):
         self.base_url = base_url.rstrip("/")
         self.model_name = model
         self.vector_dim = dim
         self.timeout = timeout
+        self.batch_size = max(1, batch_size)
         self._client = client  # lazily built httpx.Client otherwise
 
     def _ensure_client(self):
@@ -44,14 +45,21 @@ class HttpEmbedder:
         if not texts:
             return []
         client = self._ensure_client()
-        resp = client.post(f"{self.base_url}/embeddings",
-                           json={"model": self.model_name, "input": texts})
-        if resp.status_code >= 400:
-            raise RuntimeError(f"embeddings endpoint returned "
-                               f"{resp.status_code}: {resp.text[:200]}")
-        data = resp.json()["data"]
-        data.sort(key=lambda d: d["index"])  # order by index, not arrival
-        return [d["embedding"] for d in data]
+        out: list[list[float]] = []
+        # one request per batch: a single giant payload used to OOM the
+        # server (and the box) on large ingests
+        for i in range(0, len(texts), self.batch_size):
+            batch = texts[i:i + self.batch_size]
+            resp = client.post(f"{self.base_url}/embeddings",
+                               json={"model": self.model_name,
+                                     "input": batch})
+            if resp.status_code >= 400:
+                raise RuntimeError(f"embeddings endpoint returned "
+                                   f"{resp.status_code}: {resp.text[:200]}")
+            data = resp.json()["data"]
+            data.sort(key=lambda d: d["index"])  # order by index, not arrival
+            out.extend(d["embedding"] for d in data)
+        return out
 
     def warm(self):
         self.embed(["warm-up"])
@@ -62,14 +70,19 @@ class Embedder:
 
     vector_dim = 1024  # bge-m3 width; fakes and remote embedders override
 
-    def __init__(self, model_name: str):
+    def __init__(self, model_name: str, batch_size: int = 32, st=None):
         self.model_name = model_name
+        self.batch_size = max(1, batch_size)
+        self._st_override = st
         self._model = None
 
     def _load(self):
         if self._model is None:
-            from sentence_transformers import SentenceTransformer
-            self._model = SentenceTransformer(self.model_name)
+            if self._st_override is not None:
+                self._model = self._st_override
+            else:
+                from sentence_transformers import SentenceTransformer
+                self._model = SentenceTransformer(self.model_name)
         return self._model
 
     def warm(self):
@@ -78,8 +91,32 @@ class Embedder:
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         model = self._load()
-        vecs = model.encode(texts, normalize_embeddings=True)
-        return [list(map(float, v)) for v in vecs]
+        out: list[list[float]] = []
+        for i in range(0, len(texts), self.batch_size):
+            batch = texts[i:i + self.batch_size]
+            vecs = model.encode(batch, normalize_embeddings=True)
+            out.extend(list(map(float, v)) for v in vecs)
+        return out
+
+
+_EMBEDDERS: dict = {}
+
+
+def build_embedder(model_name: str, embed_url: str = "",
+                   embed_dim: int = 1024, batch_size: int = 32):
+    """Cached per (model, endpoint): collect runs many sources and each
+    would otherwise reload the model. embed_url set -> remote HTTP
+    embedder (no torch needed); empty -> local sentence-transformers.
+    batch_size bounds one request/model call — a single giant payload
+    used to OOM the box on large ingests."""
+    key = (model_name, embed_url)
+    if key not in _EMBEDDERS:
+        if embed_url:
+            _EMBEDDERS[key] = HttpEmbedder(embed_url, model_name,
+                                           dim=embed_dim, batch_size=batch_size)
+        else:
+            _EMBEDDERS[key] = Embedder(model_name, batch_size=batch_size)
+    return _EMBEDDERS[key]
 
 
 def _empty_schema(dim: int = 1024):

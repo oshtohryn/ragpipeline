@@ -16,16 +16,25 @@ class HttpEmbedder:
     """
 
     def __init__(self, base_url: str, model: str, timeout: float = 30.0,
-                 client: httpx.Client | None = None):
+                 client: httpx.Client | None = None, batch_size: int = 32):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        self.batch_size = max(1, batch_size)
         self._client = client or httpx.Client(timeout=timeout)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         if not texts:
             return []
-        payload = {"model": self.model, "input": texts}
+        out: list[list[float]] = []
+        # one request per batch: a single giant payload used to OOM the
+        # server on large ingests
+        for i in range(0, len(texts), self.batch_size):
+            out.extend(self._embed_batch(texts[i:i + self.batch_size]))
+        return out
+
+    def _embed_batch(self, batch: list[str]) -> list[list[float]]:
+        payload = {"model": self.model, "input": batch}
         last_err = None
         for attempt in range(2):  # one retry on connection errors only
             try:
