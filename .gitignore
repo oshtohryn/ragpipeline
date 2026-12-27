@@ -10,8 +10,10 @@ __pycache__/
 data/
 .prefect/
 .superpowers/
-.serena/*
-!.serena/project.yml
+.serena/
+
+# local config (config.example.yaml is the tracked template)
+config.yaml
 
 # logs (may contain local paths — never commit)
 *.log

@@ -1,87 +1,21 @@
-# ============================================================================
-# ragpipeline configuration
-#
-# Copy to config.yaml and edit. Every command takes --config <path>
-# (default: config.yaml). This file is the complete reference: all keys,
-# all defaults.
-# ============================================================================
+# Copy to config.yaml and adjust. Everything runs locally: an
+# OpenAI-compatible LLM server, a sentence-transformers embedder, and
+# LanceDB folder stores — no cloud API keys anywhere.
 
-# ---------------------------------------------------------------------------
-# Required keys
-# ---------------------------------------------------------------------------
+llm_url: http://127.0.0.1:9931/v1     # OpenAI-compatible endpoint (llama-server, vLLM, …)
+llm_model: your-model.gguf            # model id the server serves
+embed_model: BAAI/bge-m3              # sentence-transformers model name
 
-# LLM endpoint for the classify/summarize stage. Anything OpenAI-
-# compatible works: llama.cpp's llama-server, Ollama, LM Studio, vLLM.
-# The URL must include the /v1 suffix; the client appends
-# /chat/completions itself. No API key is required ("not-needed" is sent).
-#
-# Start llama-server.exe (llama.cpp) like this:
-#   llama-server.exe -m models/Qwen4-35B-A3B-Q4_K_M.gguf ^
-#       --host 127.0.0.1 --port 9931 --ctx-size 131072 -ngl 99
-#   -> endpoint: http://127.0.0.1:9931/v1
-# Ollama equivalent:  ollama serve        -> http://127.0.0.1:11434/v1
-# LM Studio equivalent: Developer > Start Server -> http://127.0.0.1:1234/v1
-llm_url: http://127.0.0.1:9931/v1
+# Optional remote embedder (e.g. an embedding server); empty = local torch
+embed_url: ""
+embed_dim: 1024                       # vector width of embed_model
 
-# Model name the endpoint knows. For llama-server any non-empty string
-# works (it serves the one model you loaded); for Ollama it must match
-# `ollama list` (e.g. "qwen4:35b").
-llm_model: Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf
+# Throughput knobs
+embed_batch_size: 32                  # texts per embedding request (OOM guard)
+classify_batch_size: 8                # passages per classification prompt
+expand_context: 0                     # small-to-big neighbours around hits; CLI --expand overrides
 
-# Sentence-transformers model used for embeddings (downloaded from the
-# HF hub on first use, cached locally). 1024-dim vectors, L2-normalized,
-# which is why cosine similarity == dot product everywhere downstream.
-# bge-m3 is multilingual and strong on technical text. Changing this
-# AFTER storing vectors requires re-ingesting (the store schema fixes
-# the vector dimension at creation time — see "Roadmap" in README.md).
-embed_model: BAAI/bge-m3
+search_hybrid: false                  # default search mode; --hybrid CLI flag overrides
+rerank_model: BAAI/bge-reranker-base  # cross-encoder for --rerank; empty = off
 
-# Optional remote embeddings: when embed_url is set, the pipeline
-# embeds via an OpenAI-compatible /embeddings endpoint (llama-server,
-# Ollama, vLLM…) instead of downloading a sentence-transformers model —
-# ingest then needs no torch. embed_dim declares the vector width (only
-# used for remote embedders; the local Embedder knows bge-m3 = 1024).
-# embed_url: http://127.0.0.1:11434/v1
-# embed_model: nomic-embed-text
-# embed_dim: 768
-
-# Optional cross-encoder reranker: `search` fetches 3x the candidate
-# pool, then reorders by true (query, chunk) relevance. Costs a model
-# download + per-query scoring pass; worth it for --all and hard queries.
-# rerank_model: BAAI/bge-reranker-base
-
-# Where all per-source stores live: data/<slug>/bronze|silver|gold.
-data_dir: ./data
-
-# ---------------------------------------------------------------------------
-# Optional keys (defaults shown)
-# ---------------------------------------------------------------------------
-
-# Default search mode for `search`. true = hybrid (vector + full-text,
-# RRF-fused) on single-store queries; false = pure vector search.
-# The --hybrid CLI flag overrides this.
-search_hybrid: false
-
-# Quality filter: documents shorter than this many characters are
-# dropped before chunking (web/text sources only; book PDFs and
-# `ingest-file` are exempt). Catches "cookie banner + 3 sentences".
-min_chars: 200
-
-# Quality filter: language allowlist (ISO 639-1 codes), detected with
-# lingua. Anything not in the list is dropped.
-languages:
-  - en
-
-# Near-duplicate dedup: two records in the same batch whose embeddings
-# have cosine similarity >= this threshold — the later one is dropped
-# (exact-duplicate SHA-256 dedup always runs, threshold-independent).
-# 0.97 catches rephrased boilerplate without eating near-identical
-# legitimate content; lower it (0.95) if you see too much kept, raise
-# toward 1.0 if distinct passages start disappearing.
-dedup_near_threshold: 0.97
-
-# Stack Exchange API key (free: https://stackapi.co or register at
-# https://api.stackexchange.com/docs/keys). Anonymous access is ~300
-# requests/day; a key raises it to 10,000/day. Only needed for big
-# Stack Exchange collections.
-se_api_key: ""
+data_dir: ./data                      # medallion stores live here (gitignored)

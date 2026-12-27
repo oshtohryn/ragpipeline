@@ -80,17 +80,26 @@ def _detect_mode(db_path: Path) -> str:
         return "vector"
 
 
-def evaluate(store_path: Path, embedder, questions: list[dict], k: int = 8) -> dict:
-    """Run every question through hybrid search (with internal vector fallback).
+def evaluate(store_path: Path, embedder, questions: list[dict], k: int = 8,
+             mode: str = "auto", reranker=None, expand: int = 0) -> dict:
+    """Run every question through the selected retrieval strategy.
 
-    Returns {"hit@1", "hit@<k>", "mrr", "n", "latency_ms_mean", "mode"}.
+    mode: 'auto' detects hybrid (FTS index present) vs vector; 'vector'
+    and 'hybrid' force one. reranker: cross-encoder applied to the hit
+    list before ranking. expand: small-to-big neighbours added around each
+    hit after ranking (costs latency + context size, not ranks).
+
+    Returns {"hit@1", "hit@<k>", "mrr", "n", "latency_ms_mean", "mode",
+    "context_chars_mean"}.
     """
-    from ragpipeline.store import search_hybrid
+    from ragpipeline.store import expand_context, search, search_hybrid
 
     store_path = Path(store_path)
-    mode = _detect_mode(store_path)
+    if mode == "auto":
+        mode = _detect_mode(store_path)
     ranks: list[int | None] = []
     latencies: list[float] = []
+    ctx_chars: list[int] = []
     known = _known_chunk_ids(store_path)
 
     for q in questions:
@@ -101,10 +110,19 @@ def evaluate(store_path: Path, embedder, questions: list[dict], k: int = 8) -> d
                 log.warning("question %r references unknown chunk_ids: %s",
                             q["q"], sorted(stale))
         t0 = time.perf_counter()
-        hits = search_hybrid(store_path, embedder, q["q"], k=k)
+        hits = (search_hybrid(store_path, embedder, q["q"], k=k)
+                if mode == "hybrid"
+                else search(store_path, embedder, q["q"], k=k))
+        records = list(hits)
+        if reranker is not None:
+            from ragpipeline.store import rerank
+            records = rerank(q["q"], records, reranker)
+        if expand > 0:
+            expand_context(store_path, records, expand)
         latencies.append((time.perf_counter() - t0) * 1000.0)
+        ctx_chars.append(sum(len(r.text) for r in records))
         rank = None
-        for pos, rec in enumerate(hits, 1):
+        for pos, rec in enumerate(records, 1):
             if rec.chunk_id in relevant:
                 rank = pos
                 break
@@ -116,6 +134,8 @@ def evaluate(store_path: Path, embedder, questions: list[dict], k: int = 8) -> d
         "mrr": mrr(ranks),
         "n": len(questions),
         "latency_ms_mean": sum(latencies) / len(latencies) if latencies else 0.0,
+        "context_chars_mean": (sum(ctx_chars) / len(ctx_chars)
+                               if ctx_chars else 0),
         "mode": mode,
     }
 
@@ -152,12 +172,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--data-dir", default=None)
     ap.add_argument("--evals-dir", default=None)
+    ap.add_argument("--mode", choices=["auto", "vector", "hybrid"],
+                    default="auto",
+                    help="force a retrieval strategy (default: detect)")
+    ap.add_argument("--rerank", action="store_true",
+                    help="apply the cross-encoder before ranking")
+    ap.add_argument("--expand", type=int, default=0,
+                    help="small-to-big neighbours around each hit")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
     from ragpipeline.config import load_config
-    from ragpipeline.__main__ import build_embedder
+    from ragpipeline.store import build_embedder
 
     cfg = load_config(args.config)
     data_dir = Path(args.data_dir or cfg.data_dir)
@@ -167,8 +194,14 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"no question file {qfile}")
 
     questions = load_questions(qfile)
-    embedder = build_embedder(cfg.embed_model)
-    res = evaluate(store_path, embedder, questions, k=args.k)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim,
+                              cfg.embed_batch_size)
+    reranker = None
+    if args.rerank and cfg.rerank_model:
+        from ragpipeline.store import build_reranker
+        reranker = build_reranker(cfg.rerank_model)
+    res = evaluate(store_path, embedder, questions, k=args.k,
+                   mode=args.mode, reranker=reranker, expand=args.expand)
 
     print(f"store:   {store_path}")
     print(f"mode:    {res['mode']}")
@@ -177,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"hit@{args.k}:   {res[f'hit@{args.k}']:.3f}")
     print(f"mrr:     {res['mrr']:.3f}")
     print(f"latency: {res['latency_ms_mean']:.1f} ms mean")
+    if args.expand:
+        print(f"context: {res['context_chars_mean']:.0f} chars mean")
 
     if res["hit@1"] < args.fail_under:
         print(f"FAIL: hit@1 {res['hit@1']:.3f} < fail-under {args.fail_under}")
