@@ -52,18 +52,21 @@ class LLMClient:
         raise RuntimeError("LLM request failed with no captured error")
 
 
-def _extract_json(content: str) -> dict:
-    """Pull the first JSON object out of a model response (may have
-    stray text or code fences around it)."""
+def _extract_json(content: str):
+    """Pull the first JSON object or array out of a model response (may
+    have stray text or code fences around it). Batched classify prompts
+    expect arrays; single-passage prompts expect objects."""
     content = content.strip()
     if content.startswith("```"):
         content = content.strip("`")
         if content.lower().startswith("json"):
             content = content[4:]
-    start = content.find("{")
-    end = content.rfind("}")
-    if start >= 0 and end > start:
-        return json.loads(content[start:end + 1])
+    arr_s, arr_e = content.find("["), content.rfind("]")
+    obj_s, obj_e = content.find("{"), content.rfind("}")
+    if arr_s >= 0 and (obj_s < 0 or arr_s < obj_s) and arr_e > arr_s:
+        return json.loads(content[arr_s:arr_e + 1])
+    if obj_s >= 0 and obj_e > obj_s:
+        return json.loads(content[obj_s:obj_e + 1])
     return json.loads(content)
 
 

@@ -31,6 +31,9 @@ class Config:
     # texts per embeddings request / model.encode call — bounds peak
     # memory on large ingests (one giant payload used to OOM the box)
     embed_batch_size: int = 32
+    # passages per classification prompt — batching is the cheapest
+    # speed/token win on ingest (fewer round-trips to llama-server)
+    classify_batch_size: int = 8
     # optional cross-encoder for search reranking (e.g.
     # BAAI/bge-reranker-base); empty disables reranking
     rerank_model: str = ""
@@ -56,5 +59,6 @@ def load_config(path: str | Path) -> Config:
         embed_url=str(raw.get("embed_url", "") or ""),
         embed_dim=int(raw.get("embed_dim", 1024) or 1024),
         embed_batch_size=int(raw.get("embed_batch_size", 32) or 32),
+        classify_batch_size=int(raw.get("classify_batch_size", 8) or 8),
         rerank_model=str(raw.get("rerank_model", "") or ""),
     )

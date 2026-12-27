@@ -20,11 +20,12 @@ class FakeClient:
         return {"kind": self.kind, "score": self.score, "summary": "sum"}
 
 
-def test_one_call_per_chunk():
+def test_small_batch_is_one_call():
+    # <= batch_size passages go out as a single call, not one per chunk
     chunks = [_chunk(0), _chunk(1), _chunk(2)]
-    client = FakeClient()
+    client = FakeBatchClient()
     out = classify_and_rank(chunks, [], client)
-    assert len(client.prompts) == 3
+    assert client.calls == 1
     assert len(out) == 3
     assert {c.chunk_id for c in out} == {c.chunk_id for c in chunks}
 
@@ -36,9 +37,9 @@ def test_results_map_to_chunk_ids():
     by_id = {c.chunk_id: c for c in out}
     assert by_id["b-c00000"].summary == "sum"
     assert by_id["b-c00000"].kind == "concept"
-    # chunk text is in the prompt
+    # both passages travel in the same batched prompt
     assert "alpha" in client.prompts[0][1]
-    assert "beta" in client.prompts[1][1]
+    assert "beta" in client.prompts[0][1]
 
 
 def test_figure_caption_attached_for_same_pages():
@@ -90,6 +91,74 @@ def test_parallel_workers_preserve_chunk_order():
             return {"kind": "concept", "score": 0.5,
                     "summary": passage.splitlines()[0]}
 
-    out = classify_and_rank(chunks, [], EchoClient(), workers=4)
+    out = classify_and_rank(chunks, [], EchoClient(), workers=4,
+                            batch_size=1)
     assert [c.chunk_id for c in out] == [c.chunk_id for c in chunks]
     assert [c.summary for c in out] == [ch.text for ch in chunks]
+
+
+class FakeBatchClient:
+    """Answers batch prompts with one JSON object per numbered passage."""
+
+    def __init__(self, break_batches=frozenset()):
+        self.calls = 0
+        self.break_batches = break_batches  # batch indices returning junk
+
+    def chat_json(self, system, user, max_tokens=300):
+        idx = self.calls
+        self.calls += 1
+        n = user.count("Passage ")
+        if idx in self.break_batches:
+            return {"kind": "concept"}  # not a list -> fallback path
+        return [{"n": i + 1, "kind": "concept", "score": 0.7,
+                 "summary": "sum"} for i in range(n)]
+
+
+def test_batching_reduces_call_count():
+    chunks = [_chunk(i) for i in range(20)]
+    client = FakeBatchClient()
+    out = classify_and_rank(chunks, [], client, batch_size=8)
+    assert client.calls == 3  # 8 + 8 + 4 passages per call
+    assert len(out) == 20
+    assert [c.chunk_id for c in out] == [c.chunk_id for c in chunks]
+
+
+def test_small_input_is_one_call():
+    chunks = [_chunk(i) for i in range(3)]
+    client = FakeBatchClient()
+    out = classify_and_rank(chunks, [], client, batch_size=8)
+    assert client.calls == 1
+    assert len(out) == 3
+
+
+def test_malformed_batch_falls_back_to_single_calls():
+    chunks = [_chunk(i) for i in range(10)]
+    client = FakeBatchClient(break_batches={0})
+    out = classify_and_rank(chunks, [], client, batch_size=8)
+    assert len(out) == 10
+    # broken batch (8 chunks) re-asked one by one: 1 + 8, plus the
+    # healthy second batch's single call
+    assert client.calls == 10
+
+
+def test_batched_results_keep_chunk_order_with_workers():
+    chunks = [_chunk(i, text=f"passage {i}") for i in range(16)]
+    client = FakeBatchClient()
+    out = classify_and_rank(chunks, [], client, batch_size=4, workers=2)
+    assert [c.chunk_id for c in out] == [c.chunk_id for c in chunks]
+    assert all(c.summary == "sum" for c in out)
+
+
+def test_single_chunk_uses_single_template_prompt():
+    chunks = [_chunk(0, text="alpha")]
+    seen = []
+
+    class DictClient:
+        def chat_json(self, system, user, max_tokens=300):
+            seen.append(user)
+            return {"kind": "concept", "score": 0.7, "summary": "sum"}
+
+    out = classify_and_rank(chunks, [], DictClient(), batch_size=8)
+    assert len(out) == 1
+    # one passage -> the original single-passage template, no numbering
+    assert "Passage 1:" not in seen[0]
