@@ -41,4 +41,4 @@ package = true
 ragstore = { path = "ragstore", editable = true }
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "ragstore/tests"]

@@ -23,7 +23,10 @@ SKIP_DIRS = {".venv", ".git", "node_modules", "__pycache__", "data",
 
 # the scanner's own source and its test fixtures contain pattern strings
 # and synthetic "secrets" by design — never flag those
-SKIP_FILES = {"scripts/secret_scan.py", "tests/test_secret_scan.py"}
+SKIP_FILES = {"scripts/secret_scan.py", "tests/test_secret_scan.py",
+              # archify-generated artifact: carries renderer tokens
+              # that look like keys but are not secrets
+              "docs/architecture-diagram.html"}
 
 PATTERNS = [
     # explicit key-ish assignments with a real-looking value

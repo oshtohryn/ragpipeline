@@ -184,7 +184,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
     from ragpipeline.config import load_config
-    from ragpipeline.store import build_embedder
+    # imported from the CLI module so tests can monkeypatch it
+    from ragpipeline.__main__ import build_embedder
 
     cfg = load_config(args.config)
     data_dir = Path(args.data_dir or cfg.data_dir)

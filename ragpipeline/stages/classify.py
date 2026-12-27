@@ -115,7 +115,11 @@ def classify_and_rank(chunks: list[Chunk], figures: list[Figure],
             return [_one(batch[0])]
         user = BATCH_PROMPT_TEMPLATE.format(n=len(batch),
                                             blocks=_batch_blocks(batch, figures))
-        parsed = _parse_batch(client.chat_json(SYSTEM, user), batch)
+        # one JSON object per passage (~50-90 tokens each): the default
+        # 300-token ceiling would truncate an 8-passage array mid-reply
+        max_tokens = 96 * len(batch) + 128
+        parsed = _parse_batch(client.chat_json(SYSTEM, user,
+                                               max_tokens=max_tokens), batch)
         if parsed is None:  # malformed array -> re-ask this batch one by one
             return [_one(c) for c in batch]
         return parsed

@@ -42,35 +42,27 @@ cloud, no API keys (except an optional free Stack Exchange key).
 
 ## Architecture at a glance
 
+```mermaid
+flowchart LR
+  subgraph ING["ingest — per source, checkpointed"]
+    F["fetchers<br/>book PDF · url · crawl · reddit · SE · youtube"]
+      --> Q{"quality gate<br/>min_chars · lingua · SHA-256 dedup"}
+    Q --> C["chunker<br/>paragraph / window + overlap"]
+    C --> CL["classify & summarize<br/>local llama-server · batched prompts"]
+    CL --> E["embedder<br/>bge-m3 · batched vectors"]
+    E --> S[("gold store.lance<br/>20 metadata cols + vector + FTS index")]
+  end
+  subgraph QR["query — the search ladder"]
+    S --> V["vector or hybrid RRF top-k"]
+    V --> R["cross-encoder rerank (opt)"]
+    R --> X["small-to-big expand<br/>--expand N (opt)"]
+    X --> CTX["format_context<br/>injection-hygiene blocks → consumer model"]
+  end
 ```
-                        ┌──────────────── INGEST (per source) ────────────────┐
-                        │                                                      │
-  book PDF ─────────┐   │   fetch          quality          chunk             │
-  web URL ──────────┤   │  ┌────────┐    ┌──────────┐   ┌──────────┐          │
-  site crawl ───────┤   │  │bronze  │    │min_chars │   │para/     │          │
-  subreddit ────────┼──▶│  │snapshot│──▶ │language  │──▶│window    │          │
-  stackexchange ────┤   │  └────────┘    │(lingua)  │   │+ overlap │          │
-  youtube ──────────┤   │                └──────────┘   └────┬─────┘          │
-  local file ───────┘   │   exact SHA-256 dedup                    │          │
-                        │   near dedup (cosine ≥ 0.97)             ▼          │
-                        │                                    classify ──────┐ │
-                        │                                    (llama-server: │ │
-                        │                                    kind/score/    │ │
-                        │                                    summary)       │ │
-                        │                                            │      │ │
-                        │                                            ▼      │ │
-                        │                              embed (bge-m3, 1024d) │
-                        │                                            │      │ │
-                        │                                            ▼      │ │
-                        │              gold/store.lance  ◀── 20 cols + vector│
-                        └──────────────────────────────────────────────────────┘
 
-                        ┌──────────────── QUERY ────────────────┐
-  "your question" ────▶ │ embed query → top-k nearest records  │
-                        │ (vector / hybrid RRF, per store)     │
-                        │ → delimited context → your agent/LLM │
-                        └───────────────────────────────────────┘
-```
+The interactive, dual-theme version of this diagram — pan, zoom and
+stage-by-stage trace animation included — lives in
+[docs/architecture-diagram.html](docs/architecture-diagram.html).
 
 Five stages, checkpointed (books): `parse → figures → chunks → classify
 → store`. Web sources skip parse/figures — their fetchers already
@@ -172,6 +164,9 @@ Optional (defaults):
 | `embed_url` | `""` | remote embeddings endpoint — set it to skip torch entirely |
 | `embed_dim` | `1024` | vector width for a *remote* embedder (e.g. 768 for nomic-embed-text) |
 | `rerank_model` | `""` | cross-encoder for search reranking (e.g. `BAAI/bge-reranker-base`) |
+| `embed_batch_size` | `32` | texts per embedding request — the OOM guard on big ingests |
+| `classify_batch_size` | `8` | passages per classification prompt (fewer round-trips) |
+| `expand_context` | `0` | small-to-big neighbours around each hit; `--expand N` overrides per run |
 
 ```yaml
 llm_url: http://127.0.0.1:9931/v1
@@ -330,6 +325,10 @@ python -m ragpipeline search "your query" --book <slug> \
   `kind`, `source`, `book`, `heading`, `author`.
 - `--hybrid` is single-store only — fusion scores aren't comparable
   across stores, so `--all` stays distance-ranked vector search.
+- `--expand N` (small-to-big retrieval) surrounds each hit with its N
+  neighbouring chunks from the same source, so the consumer model reads
+  continuity instead of isolated fragments. Ranks don't change — only
+  what the model sees around them.
 - Set `rerank_model` in the config to cross-encoder reranking: search
   fetches a 3× candidate pool, then reorders by true (query, chunk)
   relevance before trimming to `--k`. Works for `--all` and

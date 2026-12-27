@@ -60,6 +60,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--slug", default="rf-circuit-design-second-edition-chris-bowick")
     ap.add_argument("--max-chunks", type=int, default=48)
     ap.add_argument("--config", default="config.yaml")
+    ap.add_argument("--only", default=None,
+                    help="comma-separated strategy letters to run (e.g. C,D)")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
@@ -77,13 +79,15 @@ def main(argv: list[str] | None = None) -> int:
     client = CountingClient(LLMClient(cfg))
     print(f"bench: {len(chunks)} chunks from {args.slug}\n")
 
-    strategies = [
-        ("A serial  batch=1", dict(workers=1, batch_size=1)),
-        ("B workers=4 batch=1", dict(workers=4, batch_size=1)),
-        ("C serial  batch=8", dict(workers=1, batch_size=8)),
-        ("D workers=4 batch=8", dict(workers=4, batch_size=8)),
+    all_strategies = [
+        ("A", "A serial  batch=1 ", dict(workers=1, batch_size=1)),
+        ("B", "B workers=4 batch=1", dict(workers=4, batch_size=1)),
+        ("C", "C serial  batch=8 ", dict(workers=1, batch_size=8)),
+        ("D", "D workers=4 batch=8", dict(workers=4, batch_size=8)),
     ]
-    for label, kw in strategies:
+    only = {s.strip().upper() for s in args.only.split(",")} if args.only else None
+    strategies = [st for st in all_strategies if only is None or st[0] in only]
+    for _letter, label, kw in strategies:
         client.calls = 0
         t0 = time.perf_counter()
         out = classify_and_rank(chunks, [], client, **kw)

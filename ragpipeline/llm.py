@@ -61,12 +61,17 @@ def _extract_json(content: str):
         content = content.strip("`")
         if content.lower().startswith("json"):
             content = content[4:]
-    arr_s, arr_e = content.find("["), content.rfind("]")
-    obj_s, obj_e = content.find("{"), content.rfind("}")
-    if arr_s >= 0 and (obj_s < 0 or arr_s < obj_s) and arr_e > arr_s:
-        return json.loads(content[arr_s:arr_e + 1])
-    if obj_s >= 0 and obj_e > obj_s:
-        return json.loads(content[obj_s:obj_e + 1])
+    # raw_decode parses the FIRST complete JSON value and ignores trailing
+    # text — live servers sometimes append a second document or prose,
+    # which slice-based parsing reads as "Extra data"
+    dec = json.JSONDecoder()
+    starts = sorted(i for i in (content.find("["), content.find("{")) if i >= 0)
+    for i in starts:
+        try:
+            val, _ = dec.raw_decode(content[i:])
+            return val
+        except ValueError:
+            continue
     return json.loads(content)
 
 

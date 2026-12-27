@@ -102,11 +102,13 @@ class FakeBatchClient:
 
     def __init__(self, break_batches=frozenset()):
         self.calls = 0
+        self.max_tokens_seen = []
         self.break_batches = break_batches  # batch indices returning junk
 
     def chat_json(self, system, user, max_tokens=300):
         idx = self.calls
         self.calls += 1
+        self.max_tokens_seen.append((user.count("Passage "), max_tokens))
         n = user.count("Passage ")
         if idx in self.break_batches:
             return {"kind": "concept"}  # not a list -> fallback path
@@ -162,3 +164,15 @@ def test_single_chunk_uses_single_template_prompt():
     assert len(out) == 1
     # one passage -> the original single-passage template, no numbering
     assert "Passage 1:" not in seen[0]
+
+
+def test_batch_call_asks_for_headroom_max_tokens():
+    """An 8-passage JSON array needs more than the 300-token default or
+    the server truncates it mid-reply and every batch falls back."""
+    chunks = [_chunk(i) for i in range(8)]
+    client = FakeBatchClient()
+    classify_and_rank(chunks, [], client, workers=1, batch_size=8)
+    batch_calls = [(n, mt) for n, mt in client.max_tokens_seen if n > 1]
+    assert batch_calls, "expected at least one batched call"
+    for n, mt in batch_calls:
+        assert mt >= 96 * n + 128

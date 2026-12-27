@@ -107,3 +107,15 @@ def test_parse_classification_clamps_score():
     c = parse_classification({"kind": "quote", "score": 5, "summary": "x"},
                              chunk_id="c3")
     assert c.score == 1.0
+
+
+def test_extract_json_ignores_trailing_prose():
+    from ragpipeline.llm import _extract_json
+    out = _extract_json('{"kind": "quote", "score": 0.9}\n\nHope that helps!')
+    assert out == {"kind": "quote", "score": 0.9}
+
+
+def test_extract_json_takes_first_of_two_documents():
+    from ragpipeline.llm import _extract_json
+    out = _extract_json('[{"a": 1}]\n[{"b": 2}]')
+    assert out == [{"a": 1}]
