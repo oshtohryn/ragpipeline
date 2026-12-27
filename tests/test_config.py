@@ -24,14 +24,15 @@ data_dir: ./data
     assert str(cfg.data_dir).endswith("data")
 
 
-def test_search_hybrid_default_false(tmp_path):
+def test_search_hybrid_default_true(tmp_path):
     p = _write(tmp_path, """
 llm_url: http://127.0.0.1:9931/v1
 llm_model: some-model.gguf
 embed_model: BAAI/bge-m3
 data_dir: ./data
 """)
-    assert load_config(p).search_hybrid is False
+    # measured MRR win on every seeded store → hybrid ships as the default
+    assert load_config(p).search_hybrid is True
 
 
 def test_search_hybrid_key_read(tmp_path):
@@ -40,9 +41,10 @@ llm_url: http://127.0.0.1:9931/v1
 llm_model: some-model.gguf
 embed_model: BAAI/bge-m3
 data_dir: ./data
-search_hybrid: true
+search_hybrid: false
 """)
-    assert load_config(p).search_hybrid is True
+    # explicit opt-out still works in both directions
+    assert load_config(p).search_hybrid is False
 
 
 def test_load_config_missing_key_raises(tmp_path):

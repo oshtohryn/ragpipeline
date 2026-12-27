@@ -15,7 +15,7 @@ embed_batch_size: 32                  # texts per embedding request (OOM guard)
 classify_batch_size: 8                # passages per classification prompt
 expand_context: 0                     # small-to-big neighbours around hits; CLI --expand overrides
 
-search_hybrid: false                  # default search mode; --hybrid CLI flag overrides
+search_hybrid: true                   # measured MRR win on every store; --hybrid forces it, false = vector-only
 rerank_model: BAAI/bge-reranker-base  # cross-encoder for --rerank; empty = off
 
 data_dir: ./data                      # medallion stores live here (gitignored)

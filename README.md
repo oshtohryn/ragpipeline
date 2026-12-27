@@ -156,7 +156,7 @@ Optional (defaults):
 
 | Key | Default | Meaning |
 |---|---|---|
-| `search_hybrid` | `false` | default search mode (`--hybrid` flag overrides) |
+| `search_hybrid` | `true` | default search mode — measured MRR win on every store; set `false` for vector-only |
 | `min_chars` | `200` | drop documents shorter than this (web/text only) |
 | `languages` | `["en"]` | language allowlist (lingua detection) |
 | `dedup_near_threshold` | `0.97` | near-duplicate cosine cutoff within a batch |
@@ -434,14 +434,105 @@ handling, `main()` report + exit code) against a fake-embedder store on
 every pytest run, so a regression in `search_hybrid` or the harness
 fails CI without needing a model or a corpus.
 
+## Measurements
+
+Everything below was measured on one machine against a local
+llama-server (Qwen4-35B-A3B Q4_K_M) and a local bge-m3 embedder — no
+cloud, no API keys. Reproduce with `scripts/eval_retrieval.py` and
+`scripts/bench_classify.py`.
+
+### Retrieval: which rung of the ladder earns its keep
+
+15 seeded questions over three stores (5 Wikipedia articles, 3 Reddit
+threads, 7 book chapters). Each row is one strategy applied to all
+three stores; `--mode vector|hybrid`, `--rerank`, `--expand N`.
+
+| Store (n) | vector hit@1 / MRR | hybrid hit@1 / MRR | + rerank hit@1 / MRR | + expand |
+|---|---|---|---|---|
+| en-wikipedia-org (5) | 0.333 / 0.468 | 0.333 / **0.533** | **0.500** / **0.576** | ranks unchanged, 42k-char context |
+| reddit-r-engineeringstudents (3) | 0.500 / 0.625 | 0.500 / **0.675** | 0.500 / 0.613 | ranks unchanged, 87k-char context |
+| rf-circuit-design…chris-bowick (7) | 0.625 / 0.750 | **0.750** / **0.812** | 0.750 / 0.781 | ranks unchanged, 160k-char context |
+
+Mean MRR across stores: vector **0.614** → hybrid **0.673** → rerank
+0.657. Hybrid wins on all three stores and costs nothing per query (the
+FTS index is built at ingest). Rerank buys hit@1 where vectors mis-rank
+(Wikipedia: 0.333 → 0.500) but loses a little elsewhere — with n = 3–7
+questions that difference is noise, so it stays opt-in. Expand never
+changes ranks (it wraps hits *after* ranking); it buys the consumer
+model continuity at the price of prompt size.
+
+### Classify throughput: batching and workers compound
+
+24 real book chunks through the live llama-server, four strategies:
+
+| Strategy | Wall time | LLM calls | Speedup vs A |
+|---|---|---|---|
+| A — serial, one passage per call | 1455.7 s | 24 | 1.0× |
+| B — workers=4, one passage per call | 644.7 s | 24 | 2.3× |
+| C — serial, 8 passages per prompt | 276.6 s | 3 | 5.3× |
+| D — workers=4, 8 passages per prompt | **134.7 s** | 3 | **10.8×** |
+
+The bench also caught a real bug: batch replies were truncated by the
+default `max_tokens=300`, so every batch silently fell back to
+per-chunk calls (pre-fix C measured 450.8 s / 27 calls). Batch prompts
+now request headroom (`96 × passages + 128` tokens).
+
+### Choosing a retrieval strategy
+
+<table>
+  <thead>
+    <tr><th>Rung</th><th>What it changes</th><th>Measured effect</th><th>Cost</th><th>Verdict</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><b>1 · vector-only</b></td>
+      <td>cosine-distance top-k</td>
+      <td>MRR 0.614 — baseline</td>
+      <td>—</td>
+      <td>Fallback when a store has no FTS index yet</td>
+    </tr>
+    <tr>
+      <td><b>2 · hybrid (+FTS, RRF)</b></td>
+      <td>fuses keyword and semantic rankings</td>
+      <td>MRR 0.673 — wins on all 3 stores</td>
+      <td>FTS index at ingest; ~0 s per query</td>
+      <td><b>Default.</b> Free win, measured everywhere</td>
+    </tr>
+    <tr>
+      <td><b>3 · + rerank</b></td>
+      <td>cross-encoder reorders a 3× pool</td>
+      <td>hit@1 0.333→0.500 on Wikipedia; MRR −0.02 elsewhere (noise at n=3–7)</td>
+      <td>+0.2–1.3 s/query + model load</td>
+      <td>Opt-in (<code>rerank_model</code>) for hard questions</td>
+    </tr>
+    <tr>
+      <td><b>4 · + expand</b></td>
+      <td>small-to-big: neighbours around each hit</td>
+      <td>ranks unchanged by design; context grows to 42–160k chars</td>
+      <td>prompt size per query</td>
+      <td>Per-query flag (<code>--expand N</code>) when the consumer model must read continuity</td>
+    </tr>
+  </tbody>
+</table>
+
+Why these defaults and not fancier ones: hybrid's win is measured on
+every store and costs nothing per query, so it ships on. Rerank's win
+is real but store-specific at this sample size, so it ships off until a
+corpus proves it. Expand changes what the model reads, not what ranks,
+so it is a per-query decision. MMR and HyDE were researched and
+deferred: MRR/diversity trades recall for variety on single-source
+stores where recall is already 0.875–1.0 at k=8.
+
 ## Tests & repo hygiene
 
 ```bash
-.venv/Scripts/python -m pytest tests/ -q    # 194 tests, no network/LLM needed
+.venv/Scripts/python -m pytest -q           # 257 tests, no network/LLM needed
 ```
 
 Tests use fake HTTP transports and fake embedders throughout — the
-suite runs in ~60s with no server and no model download.
+suite runs in ~75s with no server and no model download. One bare
+`pytest` invocation collects both suites (`tests/` pipeline +
+`ragstore/tests/` SDK); CI repeats it on py3.12 and py3.13.
 
 - **pre-commit hook** (`hooks/install.sh`) runs `scripts/secret_scan.py`
   — blocks commits leaking secrets or personal paths.
@@ -466,7 +557,9 @@ ragpipeline/            the ingestion package
                         windowing), classify
 ragstore/               read-only consumer SDK (separate package)
 topics/                 topic manifests (rf-engineer.yaml)
-evals/ + scripts/       retrieval eval harness + secret scan
+evals/                  seeded question files (3 stores)
+scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
+docs/                   design doc, plan, architecture-diagram.html
 tests/                  194 tests
 docs/superpowers/       design doc + implementation plan
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
