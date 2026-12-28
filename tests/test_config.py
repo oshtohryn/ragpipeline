@@ -129,3 +129,21 @@ data_dir: ./data
 rerank_model: BAAI/bge-reranker-base
 """)
     assert load_config(p2).rerank_model == "BAAI/bge-reranker-base"
+
+
+def test_whisper_model_defaults_and_overrides(tmp_path):
+    cfg = load_config(_write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+"""))
+    assert cfg.whisper_model == "large-v3"
+    cfg = load_config(_write(tmp_path, """
+llm_url: http://127.0.0.1:9931/v1
+llm_model: some-model.gguf
+embed_model: BAAI/bge-m3
+data_dir: ./data
+whisper_model: medium
+"""))
+    assert cfg.whisper_model == "medium"

@@ -40,6 +40,7 @@ class Config:
     # optional cross-encoder for search reranking (e.g.
     # BAAI/bge-reranker-base); empty disables reranking
     rerank_model: str = ""
+    whisper_model: str = "large-v3"
 
 
 def load_config(path: str | Path) -> Config:
@@ -65,4 +66,5 @@ def load_config(path: str | Path) -> Config:
         classify_batch_size=int(raw.get("classify_batch_size", 8) or 8),
         expand_context=int(raw.get("expand_context", 0) or 0),
         rerank_model=str(raw.get("rerank_model", "") or ""),
+        whisper_model=str(raw.get("whisper_model") or "large-v3"),
     )
