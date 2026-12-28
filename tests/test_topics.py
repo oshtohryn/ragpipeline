@@ -225,3 +225,13 @@ def test_cmd_collect_zero_docs_counts_as_failure(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "failed: no documents fetched" in out
     assert "0 ok, 1 failed" in out
+
+
+def test_topics_video_type(tmp_path):
+    m = tmp_path / "t.yaml"
+    m.write_text("name: t\nsources:\n  - type: video\n    path: ./videos\n",
+                 encoding="utf-8")
+    topic = load_topic(m)
+    src = topic.sources[0]
+    assert src.type == "video"
+    assert src.params["path"] == "./videos"

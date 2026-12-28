@@ -60,4 +60,5 @@ def fetch_video(path, source: str, model: str = "large-v3",
     return Document(
         doc_id=f"vid-{p.stem}", source=source, title=p.stem,
         text=text, url=None, collected_at=_now(),
+        chunk_hint="transcript",
     )

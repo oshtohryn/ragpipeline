@@ -96,6 +96,7 @@ class Document:
     parent_id: str = ""
     language: str = ""
     chunk_hint: str = "auto"  # "auto" | "transcript"
+    fixes_count: int = 0      # proofread fixes applied by the verify pass
     images: list = field(default_factory=list)  # list[Figure]
 
     def __post_init__(self):

@@ -146,6 +146,46 @@ def cmd_ingest_youtube(args):
     return True
 
 
+VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov")
+
+
+def cmd_ingest_video(args):
+    """Ingest local video files (folder or single file) as sources.
+
+    Speech-to-text runs first, then the transcript is proofread by the
+    local LLM (verify pass); the verified text flows through run_source
+    like every other fetched source.
+    """
+    from ragpipeline.fetchers.video import fetch_video
+    from ragpipeline.flow import run_source
+    from ragpipeline.llm import LLMClient
+    from ragpipeline.stages.verify import verify_transcript
+    from ragpipeline.utils import slugify
+    cfg = load_config(args.config)
+    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim,
+                              cfg.embed_batch_size)
+    client = LLMClient(cfg)
+    root_path = Path(args.path)
+    if root_path.is_dir():
+        videos = sorted(p for ext in VIDEO_EXTS
+                        for p in root_path.glob(f"*{ext}"))
+    else:
+        videos = [root_path]
+    model = args.whisper_model or cfg.whisper_model
+    for v in videos:
+        slug = f"vid-{slugify(v.stem)}"
+        doc = fetch_video(v, slug, model=model)
+        text, fixes = verify_transcript(doc.text, client)
+        doc.text = text
+        doc.fixes_count = fixes
+        if not text.strip():
+            logger.warning("no speech in %s", v.name)
+            print(f"{v.name}: empty transcript, skipped")
+            continue
+        run_source([doc], cfg, Path(cfg.data_dir), slug,
+                   embedder=embedder)
+
+
 def cmd_ingest_file(args):
     from ragpipeline.fetchers.url import fetch_file
     from ragpipeline.flow import run_source
@@ -179,6 +219,7 @@ def cmd_collect(args):
         "file": cmd_ingest_file,
         "stackexchange": cmd_ingest_stackexchange,
         "youtube": cmd_ingest_youtube,
+        "video": cmd_ingest_video,
         "book": cmd_ingest,
     }
     ok = failed = matched = 0
@@ -368,6 +409,15 @@ def main(argv=None):
                     dest="max_videos")
     py.add_argument("--config", default="config.yaml")
     py.set_defaults(func=cmd_ingest_youtube)
+
+    pv = sub.add_parser("ingest-video",
+                        help="ingest local videos via speech-to-text")
+    pv.add_argument("--path", required=True,
+                    help="video file or folder of videos")
+    pv.add_argument("--whisper-model", default="", dest="whisper_model",
+                    help="override config whisper_model (default large-v3)")
+    pv.add_argument("--config", default="config.yaml")
+    pv.set_defaults(func=cmd_ingest_video)
 
     pf = sub.add_parser("ingest-file", help="ingest a local .txt/.md/.html")
     pf.add_argument("path")

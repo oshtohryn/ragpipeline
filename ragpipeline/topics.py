@@ -14,7 +14,7 @@ import yaml
 from ragpipeline.guardrails import GuardrailError
 
 SOURCE_TYPES = {"url", "crawl", "file", "stackexchange",
-                "youtube", "book"}
+                "youtube", "video", "book"}
 
 # per-type default params; spec params override
 _DEFAULTS = {
@@ -24,6 +24,7 @@ _DEFAULTS = {
     "stackexchange": {"max": 50, "min_score": 0, "min_answer_score": 0,
                       "delay": 1.0},
     "youtube": {"urls": [], "channel": "", "max_videos": 10},
+    "video": {"path": "", "whisper_model": ""},
     "book": {},
 }
 

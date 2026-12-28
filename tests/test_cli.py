@@ -267,3 +267,39 @@ def test_zero_doc_commands_return_false(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "no pages fetched" in out
     assert "no transcripts fetched" in out
+
+
+def test_cli_ingest_video(tmp_path, monkeypatch):
+    """A folder input ingests only video files; verify fixes flow to the doc."""
+    from ragpipeline import __main__ as cli
+    import ragpipeline.fetchers.video as vid_mod
+    import ragpipeline.stages.verify as ver_mod
+    import ragpipeline.flow as flow_mod
+    vids = tmp_path / "videos"
+    vids.mkdir()
+    (vids / "a talk.mp4").write_bytes(b"x")
+    (vids / "notes.txt").write_text("x", encoding="utf-8")
+    seen = {}
+
+    def fake_fetch(p, source, **kw):
+        from ragpipeline.models import Document
+        seen["fetch"] = (p.name, source)
+        return Document(doc_id=f"vid-{source}", source=source, title=p.stem,
+                        text="raw speech", url=None, collected_at="t")
+
+    def fake_verify(text, llm):
+        seen["verify"] = text
+        return "fixed speech", 2
+
+    monkeypatch.setattr(vid_mod, "fetch_video", fake_fetch)
+    monkeypatch.setattr(ver_mod, "verify_transcript", fake_verify)
+    monkeypatch.setattr(flow_mod, "run_source",
+                        lambda docs, cfg, dd, slug, **kw: seen.update(
+                            run=(slug, docs[0].text,
+                                 getattr(docs[0], "fixes_count", None))))
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
+    cli.main(["ingest-video", "--path", str(vids),
+              "--config", str(_cfg(tmp_path))])
+    assert seen["fetch"] == ("a talk.mp4", "vid-a-talk")
+    assert seen["verify"] == "raw speech"
+    assert seen["run"] == ("vid-a-talk", "fixed speech", 2)
