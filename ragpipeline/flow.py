@@ -38,7 +38,7 @@ from ragpipeline.medallion import (
 from ragpipeline.models import Chunk, Classification, Figure, Page
 from ragpipeline.store import build_embedder, store_records
 from ragpipeline.stages.chunk import (
-    chunk_document, chunk_pages, chunk_transcript,
+    chunk_document, chunk_pages, chunk_transcript, small_to_big,
 )
 from ragpipeline.stages.classify import classify_and_rank
 from ragpipeline.stages.figures import extract_figures
@@ -138,7 +138,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             if cached is not None:
                 logger.info("[chunks] checkpoint found, skipping")
                 return [_reconstruct(Chunk, c) for c in cached]
-            chunks = chunk_pages(pages, book)
+            chunks = small_to_big(chunk_pages(pages, book), book)
             progress.update(chunk_bar, total=len(chunks), completed=len(chunks))
             save_stage(root, "chunks", [asdict(c) for c in chunks])
             logger.info("[chunks] done: %d chunks", len(chunks))
@@ -184,7 +184,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
 @flow(name="source-ingest")
 def run_source(documents, config: Config, data_dir: Path, slug: str,
                client=None, embedder=None, quality: bool = True) -> None:
-    """Ingest fetched Documents (web/text/reddit) into one source store.
+    """Ingest fetched Documents (web/text) into one source store.
 
     Same staging/checkpointing as run_ingest, minus parse/figure extraction
     (fetchers already produced text); chunks carry source metadata.
@@ -243,7 +243,8 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                 if getattr(doc, "chunk_hint", "auto") == "transcript":
                     doc_chunks = chunk_transcript(doc, slug)
                 else:
-                    doc_chunks = chunk_document(doc, slug)
+                    doc_chunks = small_to_big(
+                        chunk_document(doc, slug), slug)
                 for c in doc_chunks:
                     c.chunk_id = f"{slug}-c{n:05d}"
                     n += 1

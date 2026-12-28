@@ -197,7 +197,7 @@ class Store:
             if rec.page_start is not None:
                 meta += f" | p{rec.page_start}-{rec.page_end}"
             parts.append(f"[{i}] ({meta}) {rec.summary or ''}")
-            parts.append(rec.text or "")
+            parts.append(rec.parent_text or rec.text or "")
         out = "\n".join(parts)
         if len(out) > max_chars:
             out = out[:max_chars].rstrip() + "..."

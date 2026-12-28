@@ -151,3 +151,34 @@ def test_transcript_heading_without_timestamp():
                    text="no timestamp on this line at all\nmore text")
     chunks = chunk_transcript(doc, "b")
     assert chunks[0].heading == "RF Basics"
+
+
+def test_small_to_big_children_carry_parent_links():
+    from ragpipeline.stages.chunk import small_to_big
+    paras = [_para(100, f"w{i}") for i in range(12)]
+    pages = [_page(1, "\n\n".join(paras))]
+    base = chunk_pages(pages, BOOK)
+    kids = small_to_big(base, BOOK)
+    assert kids
+    # children are the small granularity: one paragraph plus slack
+    assert all(len(k.text) <= 1600 for k in kids)
+    # every child links to a parent that contains it
+    for k in kids:
+        assert k.parent_id
+        assert k.text in k.parent_text
+    # parents are the big granularity (~1500 tokens = 6000 chars + slack)
+    parents = {k.parent_text for k in kids}
+    assert all(len(p) <= 7600 for p in parents)
+    # coverage: every original paragraph survives inside some child
+    joined = "\n\n".join(k.text for k in kids)
+    for p in paras:
+        assert p in joined
+
+
+def test_small_to_big_groups_consecutive_children():
+    from ragpipeline.stages.chunk import small_to_big
+    pages = [_page(1, "\n\n".join(_para(100) for _ in range(20)))]
+    kids = small_to_big(chunk_pages(pages, BOOK), BOOK)
+    assert len(kids) > 1
+    # parents group consecutive children: fewer parents than children
+    assert len({k.parent_id for k in kids}) < len(kids)

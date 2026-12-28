@@ -13,12 +13,11 @@ import yaml
 
 from ragpipeline.guardrails import GuardrailError
 
-SOURCE_TYPES = {"reddit", "url", "crawl", "file", "stackexchange",
+SOURCE_TYPES = {"url", "crawl", "file", "stackexchange",
                 "youtube", "book"}
 
 # per-type default params; spec params override
 _DEFAULTS = {
-    "reddit": {"limit": 25, "sort": "top", "delay": 1.0},
     "url": {},
     "crawl": {"max_pages": 50, "delay": 1.5},
     "file": {},

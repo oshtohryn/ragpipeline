@@ -86,24 +86,6 @@ def cmd_crawl(args):
     return True
 
 
-def cmd_ingest_reddit(args):
-    from ragpipeline.fetchers.reddit import fetch_reddit
-    from ragpipeline.flow import run_source
-    cfg = load_config(args.config)
-    embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim,
-                   cfg.embed_batch_size)
-    slug = f"reddit-r-{args.subreddit.lower()}"
-    root = ensure_layout(Path(cfg.data_dir) / slug)
-    docs = fetch_reddit(args.subreddit, limit=args.limit, sort=args.sort,
-                        delay=args.delay, bronze_root=root)
-    if not docs:
-        logger.warning("reddit fetch returned no usable threads")
-        print("no threads fetched")
-        return False
-    run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
-    return True
-
-
 def cmd_ingest_stackexchange(args):
     from ragpipeline.fetchers.stackexchange import (
         fetch_stackexchange, se_slug,
@@ -192,7 +174,6 @@ def cmd_collect(args):
                    cfg.embed_batch_size).warm()  # load/warm once up front
     topic = load_topic(args.manifest)
     dispatch = {
-        "reddit": cmd_ingest_reddit,
         "url": cmd_ingest_url,
         "crawl": cmd_crawl,
         "file": cmd_ingest_file,
@@ -211,7 +192,7 @@ def cmd_collect(args):
             result = dispatch[spec.type](build_args(spec, args.config))
             if result is False:
                 # the source fetched zero documents: an "ok" here would
-                # hide a dead fetcher (e.g. a subreddit with no archive)
+                # hide a dead fetcher (e.g. a site that 403s)
                 failed += 1
                 logger.warning("topic: %s fetched no documents", label)
                 print(f"[collect] {label}: failed: no documents fetched")
@@ -358,16 +339,6 @@ def main(argv=None):
     pc.add_argument("--max-pages", type=int, default=50)
     pc.add_argument("--delay", type=float, default=1.5)
     pc.set_defaults(func=cmd_crawl)
-
-    pr = sub.add_parser("ingest-reddit", help="ingest a subreddit")
-    pr.add_argument("subreddit")
-    pr.add_argument("--config", default="config.yaml")
-    pr.add_argument("--limit", type=int, default=25)
-    pr.add_argument("--sort", default="top",
-                    choices=["top", "hot", "new"])
-    pr.add_argument("--delay", type=float, default=1.0,
-                    help="seconds between page requests (default 1.0)")
-    pr.set_defaults(func=cmd_ingest_reddit)
 
     px = sub.add_parser("ingest-stackexchange",
                         help="ingest Stack Exchange questions by tag")

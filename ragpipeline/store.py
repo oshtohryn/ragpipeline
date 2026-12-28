@@ -132,6 +132,7 @@ def _empty_schema(dim: int = 1024):
         ("title", pa.string()), ("author", pa.string()),
         ("posted_at", pa.string()), ("tags", pa.list_(pa.string())),
         ("thread_id", pa.string()), ("parent_id", pa.string()),
+        ("parent_text", pa.string()),
         ("language", pa.string()),
         ("vector", ldb_vector(dim)),
     ]
@@ -166,6 +167,7 @@ def _to_record(chunk: Chunk, cls: Classification,
         tags=meta.get("tags") or [],
         thread_id=meta.get("thread_id", ""),
         parent_id=meta.get("parent_id", ""),
+        parent_text=chunk.parent_text,
         language=meta.get("language", ""),
     )
 
@@ -414,7 +416,7 @@ def format_context(records: list[Record], max_chars: int = 6000) -> str:
         if rec.page_start is not None:
             meta += f" | p{rec.page_start}-{rec.page_end}"
         parts.append(f"[{i}] ({meta}) {rec.summary or ''}")
-        parts.append(rec.text or "")
+        parts.append(rec.parent_text or rec.text or "")
     out = "\n".join(parts)
     if len(out) > max_chars:
         out = out[:max_chars].rstrip() + "..."

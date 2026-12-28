@@ -38,7 +38,7 @@ def bronze_path(root: Path, stage: str, ref: str, content: str) -> Path:
     """Write a raw snapshot under bronze/ and return its path.
 
     `ref` is a URL, doc id, or file name; `stage` names the fetch step
-    (e.g. "fetch", "reddit-listing"). Content is stored verbatim.
+    (e.g. "fetch", "listing-page"). Content is stored verbatim.
     """
     d = bronze_dir(root) / _safe(stage)
     d.mkdir(parents=True, exist_ok=True)

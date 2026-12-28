@@ -11,7 +11,7 @@ LangChain-style interfaces if we ever adopt it.
 | LangChain abstraction | Our equivalent | Status / notes |
 |---|---|---|
 | `Document` (page_content + metadata) | `models.Page`, `models.Chunk`, `models.Record` | Same idea; we carry richer typed metadata (page range, heading, figure_id, source, collected_at) instead of an open metadata dict. |
-| Document loaders (`BaseLoader.load/lazy_load`) | `ragpipeline/fetchers/` (`url`, `reddit`, `sitemap`) + `stages/parse.py` (PyMuPDF) | We implement the same contract (fetch → Document list). Notable: LangChain deprecated its own PyMuPDF/PyPDF loaders into unmaintained `langchain-community`; our direct-PyMuPDF path is effectively "the community package, kept in-house". For layout-heavy books, LangChain's maintained answer is Docling/Unstructured — a candidate upgrade if we ever need OCR/tables/figures-from-layout. |
+| Document loaders (`BaseLoader.load/lazy_load`) | `ragpipeline/fetchers/` (`url`, `sitemap`) + `stages/parse.py` (PyMuPDF) | We implement the same contract (fetch → Document list). Notable: LangChain deprecated its own PyMuPDF/PyPDF loaders into unmaintained `langchain-community`; our direct-PyMuPDF path is effectively "the community package, kept in-house". For layout-heavy books, LangChain's maintained answer is Docling/Unstructured — a candidate upgrade if we ever need OCR/tables/figures-from-layout. |
 | Text splitters (`RecursiveCharacterTextSplitter`) | `stages/chunk.py` | Same strategy in miniature: paragraph-accumulating recursive splitter, ~900 tokens target, 150-token overlap (≈17 %, inside LangChain's recommended 10–20 % band). Differences: we size by heuristic chars/token instead of tiktoken, and we carry heading/page metadata natively (LangChain keeps it in the `metadata` dict — same effect). Not implemented: structure-aware splitting for Markdown/HTML (we chunk `Document.text` uniformly), small-to-big retrieval. |
 | Chat models (`BaseChatModel`) | `llm.py LLMClient` | Thin `httpx` client against the OpenAI-compatible API — exactly what `ChatOpenAI(base_url=...)` wraps. We add `chat_template_kwargs: {"enable_thinking": False}` via `extra_body` (Qwen-specific; LangChain passes this through `model_kwargs`/`extra_body` too). Retries: ours = explicit retry loop + transport injection for tests; LangChain = per-integration defaults. |
 | Structured output (`with_structured_output`) | `llm.chat_json` + `parse_classification` + `_extract_json` | Same pattern as LangChain's **ToolStrategy** fallback (local servers usually lack native schema enforcement) plus `OutputFixingParser`-style lenient extraction (markdown fences, leading prose, trailing text). We parse to dataclasses by hand instead of Pydantic validation — equivalent, less machinery. |
@@ -45,19 +45,21 @@ LangChain-style interfaces if we ever adopt it.
 
 ## 3. What LangChain would actually add for us
 
-Honest list, ordered by value:
+Honest list, ordered by value — with what the repo does today:
 
-1. **Hybrid search / reranking at query time** — the `lancedb` integration's
-   `query_type="hybrid"` + `LinearCombinationReranker` is a real upgrade over
-   plain vector order. But it needs the FTS index LanceDB supports; doable
-   without LangChain too.
-2. **Structure-aware splitting for Markdown/HTML sources** — our web/fetcher
-   Documents are uniform text; header-aware splitting would improve web
-   chunk quality.
-3. **Small-to-big retrieval** — cheap win for PDF books (embed ~300-token
-   chunks, return ~1500-token parents). Requires storing parent links in
-   metadata.
-4. **A retrieval eval harness** — the discipline matters more than the tool.
+1. **Hybrid search / reranking at query time** — done without LangChain:
+   `search_hybrid` is the default mode and `rerank_model` wires a
+   cross-encoder (`store.build_reranker`). The `lancedb` integration's
+   `query_type="hybrid"` + `LinearCombinationReranker` is the same idea.
+2. **Structure-aware splitting for Markdown/HTML sources** — done:
+   `chunk_document` splits on ATX headings and keeps a heading-path stack;
+   `fetch_url` emits markdown so the headers survive extraction.
+3. **Small-to-big retrieval** — done: `stages/chunk.small_to_big` regroups
+   chunks into ~300-token children (the indexed granularity) under
+   ~1500-token parents; children carry `parent_id`/`parent_text` and the
+   context renderers prefer the parent text.
+4. **A retrieval eval harness** — done: `scripts/eval_retrieval.py` over
+   seeded questions in `evals/*.jsonl`, reported per store.
 
 None of these justify adopting LangChain into the ingest path. Where LangChain
 *does* make sense: **downstream consumer projects** that already use it and

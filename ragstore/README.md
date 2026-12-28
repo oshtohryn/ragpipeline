@@ -1,7 +1,7 @@
 # ragstore
 
 Light, **read-only** SDK for the LanceDB stores produced by `ragpipeline`
-(books, web pages, sitemaps, Reddit threads ingested into `data/<slug>/`).
+(books, web pages, sitemaps ingested into `data/<slug>/`).
 
 Core dependencies: **lancedb, pyarrow, httpx** — no torch, no
 sentence-transformers, no Prefect, no LangChain. Semantic search is opt-in

@@ -5,6 +5,8 @@ from ragpipeline.models import Chunk, Document, Page
 
 TARGET_TOKENS = 900
 OVERLAP_TOKENS = 150
+SMALL_TOKENS = 300
+PARENT_TOKENS = 1500
 CHARS_PER_TOKEN = 4
 
 _HEADER_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
@@ -123,6 +125,66 @@ def chunk_document(doc: Document, book: str) -> list[Chunk]:
             chunks.extend(_pack_paragraphs(paras, book,
                                            start_index=len(chunks)))
     return chunks
+
+def small_to_big(chunks: list[Chunk], book: str) -> list[Chunk]:
+    """Regroup chunks into ~300-token children under ~1500-token parents.
+
+    Small-to-big retrieval (LangChain's ParentDocumentRetriever idea):
+    the indexed granularity is the small child, so embeddings and FTS
+    match on focused text, while each child carries parent_id and
+    parent_text so a consumer can return the bigger context around a
+    hit. Parents group consecutive children in document order.
+    """
+    kids: list[Chunk] = []
+    for ch in chunks:
+        paras = [p.strip() for p in (ch.text or "").split("\n\n")
+                 if p.strip()]
+        if not paras:
+            continue
+        small_limit = SMALL_TOKENS * CHARS_PER_TOKEN
+        groups: list[list[str]] = []
+        cur: list[str] = []
+        cur_len = 0
+        for p in paras:
+            if cur and cur_len + len(p) > small_limit:
+                groups.append(cur)
+                cur, cur_len = [], 0
+            cur.append(p)
+            cur_len += len(p)
+        if cur:
+            groups.append(cur)
+        parent_limit = PARENT_TOKENS * CHARS_PER_TOKEN
+        pcur: list[list[str]] = []
+        plen = 0
+        for g in groups:
+            glen = sum(len(x) + 2 for x in g)
+            if pcur and plen + glen > parent_limit:
+                _emit_parent(kids, ch, book, pcur)
+                pcur, plen = [], 0
+            pcur.append(g)
+            plen += glen
+        if pcur:
+            _emit_parent(kids, ch, book, pcur)
+    return kids
+
+
+def _emit_parent(kids: list[Chunk], ch: Chunk, book: str,
+                 groups: list[list[str]]) -> None:
+    parent_id = f"{ch.chunk_id}-p{sum(1 for k in kids if k.parent_text)}"
+    parent_text = "\n\n".join(p for g in groups for p in g)
+    for g in groups:
+        child = Chunk(
+            chunk_id=f"{ch.chunk_id}-s{len(kids)}",
+            book=book,
+            text="\n\n".join(g),
+            page_start=ch.page_start,
+            page_end=ch.page_end,
+            heading=ch.heading,
+            parent_id=parent_id,
+            parent_text=parent_text,
+        )
+        kids.append(child)
+
 
 _TS_RE = re.compile(r"^\[(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s")
 

@@ -26,6 +26,8 @@ class Chunk:
     page_start: int
     page_end: int
     heading: str
+    parent_id: str = ""
+    parent_text: str = ""
 
 
 @dataclass
@@ -59,6 +61,7 @@ class Record:
     tags: list[str] = field(default_factory=list)
     thread_id: str = ""
     parent_id: str = ""
+    parent_text: str = ""
     language: str = ""
 
 
@@ -81,7 +84,7 @@ class Document:
     """
 
     doc_id: str
-    source: str          # e.g. "reddit-r-engineeringstudents", "example-com"
+    source: str          # e.g. "example-com", "youtube-abc123"
     title: str
     text: str
     url: str | None = None

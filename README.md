@@ -1,7 +1,7 @@
 # ragpipeline
 
 **A local RAG ingestion pipeline + vector knowledge base.** Point it at
-books (PDF), web pages, site crawls, subreddits, Stack Exchange
+books (PDF), web pages, site crawls, Stack Exchange
 questions, YouTube transcripts, or local files — it fetches, filters,
 chunks, classifies, embeds, and stores everything into per-source
 LanceDB stores. A topic manifest (`topics/*.yaml`) bundles many sources
@@ -45,7 +45,7 @@ cloud, no API keys (except an optional free Stack Exchange key).
 ```mermaid
 flowchart LR
   subgraph ING["ingest — per source, checkpointed"]
-    F["fetchers<br/>book PDF · url · crawl · reddit · SE · youtube"]
+    F["fetchers<br/>book PDF · url · crawl · SE · youtube"]
       --> Q{"quality gate<br/>min_chars · lingua · SHA-256 dedup"}
     Q --> C["chunker<br/>paragraph / window + overlap"]
     C --> CL["classify & summarize<br/>local llama-server · batched prompts"]
@@ -221,8 +221,8 @@ data/<slug>/
 ```
 
 Slugs are derived from the source: books from the filename, URLs from
-the host (`en-wikipedia-org`), subreddits as `reddit-r-<name>`, Stack
-Exchange as `se-<site>-<tag>`, YouTube channels as `yt-<handle>`.
+the host (`en-wikipedia-org`), Stack Exchange as `se-<site>-<tag>`,
+YouTube channels as `yt-<handle>`.
 
 ## Ingest commands
 
@@ -235,9 +235,6 @@ python -m ragpipeline ingest-url https://example.com/article
 
 # bounded site crawl (sitemap.xml first, then same-host BFS)
 python -m ragpipeline crawl https://example.com --max-pages 50 --delay 1.5
-
-# a subreddit (official JSON API, PullPush archive fallback)
-python -m ragpipeline ingest-reddit EngineeringStudents --limit 25 --sort top
 
 # Stack Exchange questions + answers by site and tag
 python -m ragpipeline ingest-stackexchange electronics.stackexchange.com \
@@ -253,10 +250,6 @@ python -m ragpipeline ingest-file notes.md
 
 Notes from the field:
 
-- **Reddit**: `www.reddit.com`/`old.reddit.com` block anonymous JSON
-  from many networks → automatic PullPush fallback (posts only, no
-  comment trees, and the archive is flaky — batches are merged by post
-  id across retries and each attempt uses a fresh connection).
 - **Stack Exchange**: throttling arrives as HTTP 200 with a
   `throttle_violation` error body; the fetcher backs off (65s ×
   attempt) and retries. Set `se_api_key` for big pulls.
@@ -272,21 +265,19 @@ python -m ragpipeline collect topics/rf-engineer.yaml --only youtube
 ```
 
 A manifest is YAML — a topic name plus source specs. Each entry names
-only what it overrides; per-type defaults fill the rest (reddit:
-limit 25/top/1s delay; crawl: 50 pages/1.5s; stackexchange: max 50/
-1s delay; youtube: 10 videos). Per-source failures are isolated — one
+only what it overrides; per-type defaults fill the rest
+(crawl: 50 pages/1.5s; stackexchange: max 50/1s delay; youtube:
+10 videos). Per-source failures are isolated — one
 bad source doesn't kill the run, the summary prints `N ok, M failed`,
 and the command exits 1 if anything failed. `topics/rf-engineer.yaml`
-is a full worked example (15 sources: two subreddits, three Stack
-Exchange tags, five curated URLs, an encyclopedia crawl, two YouTube
-channels).
+is a full worked example (13 sources: three Stack Exchange tags,
+eight curated URLs, an encyclopedia crawl, two YouTube channels).
 
 ```yaml
 topic: my-topic
 sources:
-  - type: reddit
-    subreddit: RFEC
-    limit: 100
+  - type: url
+    url: https://example.com/post
   - type: stackexchange
     site: electronics.stackexchange.com
     tagged: rf
@@ -303,8 +294,8 @@ sources:
     path: notes.md
 ```
 
-Valid `type`s: `reddit`, `url`, `crawl`, `file`, `stackexchange`,
-`youtube`, `book`. `ragpipeline/topics.py` knows these types, never
+Valid `type`s: `url`, `crawl`, `file`, `stackexchange`, `youtube`,
+`book`. `ragpipeline/topics.py` knows these types, never
 subjects — a new topic is a new YAML file, zero code.
 
 ## Search
@@ -329,6 +320,11 @@ python -m ragpipeline search "your query" --book <slug> \
   neighbouring chunks from the same source, so the consumer model reads
   continuity instead of isolated fragments. Ranks don't change — only
   what the model sees around them.
+- Hits also carry their small-to-big parent: ~300-token children are
+  what gets indexed (embeddings + full-text), while `--format-context`
+  and `Store.context` render the hit's ~1500-token parent (`parent_text`)
+  when present — retrieval matches on focused text, the model reads the
+  bigger context around it.
 - Set `rerank_model` in the config to cross-encoder reranking: search
   fetches a 3× candidate pool, then reorders by true (query, chunk)
   relevance before trimming to `--k`. Works for `--all` and
@@ -358,7 +354,6 @@ The gold store's `chunks` table (20 metadata columns + vector):
 | `figure_id` | nullable — links to `data/<slug>/figures/<id>.png` |
 | `source`, `source_url`, `collected_at` | provenance of every hit |
 | `title`, `author`, `posted_at`, `tags` | rich attribution (page title, post author, ISO date, flair/SE tags) |
-| `thread_id`, `parent_id` | reddit linkage |
 | `language` | detected language |
 | `vector` | 1024-dim bge-m3, L2-normalized |
 
@@ -443,18 +438,17 @@ cloud, no API keys. Reproduce with `scripts/eval_retrieval.py` and
 
 ### Retrieval: which rung of the ladder earns its keep
 
-15 seeded questions over three stores (5 Wikipedia articles, 3 Reddit
-threads, 7 book chapters). Each row is one strategy applied to all
+12 seeded questions over two stores (5 Wikipedia articles, 7 book
+chapters). Each row is one strategy applied to all
 three stores; `--mode vector|hybrid`, `--rerank`, `--expand N`.
 
 | Store (n) | vector hit@1 / MRR | hybrid hit@1 / MRR | + rerank hit@1 / MRR | + expand |
 |---|---|---|---|---|
 | en-wikipedia-org (5) | 0.333 / 0.468 | 0.333 / **0.533** | **0.500** / **0.576** | ranks unchanged, 42k-char context |
-| reddit-r-engineeringstudents (3) | 0.500 / 0.625 | 0.500 / **0.675** | 0.500 / 0.613 | ranks unchanged, 87k-char context |
 | rf-circuit-design…chris-bowick (7) | 0.625 / 0.750 | **0.750** / **0.812** | 0.750 / 0.781 | ranks unchanged, 160k-char context |
 
-Mean MRR across stores: vector **0.614** → hybrid **0.673** → rerank
-0.657. Hybrid wins on all three stores and costs nothing per query (the
+Mean MRR across stores: vector **0.479** → hybrid **0.542** → rerank
+0.625. Hybrid leads on both stores and costs nothing per query (the
 FTS index is built at ingest). Rerank buys hit@1 where vectors mis-rank
 (Wikipedia: 0.333 → 0.500) but loses a little elsewhere — with n = 3–7
 questions that difference is noise, so it stays opt-in. Expand never
@@ -543,7 +537,7 @@ suite runs in ~75s with no server and no model download. One bare
 
 ```
 ragpipeline/            the ingestion package
-  __main__.py           CLI (ingest, ingest-url, crawl, ingest-reddit,
+  __main__.py           CLI (ingest, ingest-url, crawl,
                         ingest-stackexchange, ingest-youtube,
                         ingest-file, collect, search)
   config.py             YAML config loader
@@ -552,7 +546,7 @@ ragpipeline/            the ingestion package
   quality.py            language + length filters, content hash
   store.py              LanceDB schema, dedup, search, format_context, Embedder
   topics.py             topic manifests → per-source CLI args
-  fetchers/             reddit, stackexchange, youtube, url, sitemap
+  fetchers/             stackexchange, youtube, url, sitemap
   stages/               parse, figures, chunk (paragraph + transcript
                         windowing), classify
 ragstore/               read-only consumer SDK (separate package)
@@ -560,7 +554,7 @@ topics/                 topic manifests (rf-engineer.yaml)
 evals/                  seeded question files (3 stores)
 scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
 docs/                   design doc, plan, architecture-diagram.html
-tests/                  194 tests
+tests/                  250 tests
 docs/superpowers/       design doc + implementation plan
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```
@@ -572,7 +566,5 @@ Observed or deliberate — not bugs, but the next upgrades:
 - **Vector dimension is fixed at 1024** (bge-m3) at table creation;
   switching embedding models requires re-ingest. (`embed_dim` covers
   remote embedders; a per-store dimension check is still open.)
-- **Reddit rich fields are sparse** — PullPush provides score/flair
-  the documents don't all surface yet.
 - **Single GPU slot** — llama-server and the embedding model contend;
   ingest and search don't run concurrently well on one card.

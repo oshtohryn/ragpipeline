@@ -160,28 +160,6 @@ def test_build_embedder_remote_cached(monkeypatch):
     _EMBEDDERS.clear()
 
 
-def test_cli_ingest_reddit_delay_passed_through(tmp_path, monkeypatch):
-    from ragpipeline import __main__ as cli
-    import ragpipeline.fetchers.reddit as reddit_mod
-    import ragpipeline.flow as flow_mod
-
-    calls = {}
-
-    def fake_fetch(subreddit, **kw):
-        calls["fetch"] = kw
-        return [_doc()]
-
-    monkeypatch.setattr(reddit_mod, "fetch_reddit", fake_fetch)
-    monkeypatch.setattr(flow_mod, "run_source",
-                        lambda *a, **kw: None)
-    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
-
-    cfg_path = _cfg(tmp_path)
-    cli.main(["ingest-reddit", "RFEC", "--limit", "5",
-              "--delay", "3.0", "--config", str(cfg_path)])
-    assert calls["fetch"]["delay"] == 3.0
-
-
 def test_cli_ingest_stackexchange_delay_passed_through(tmp_path, monkeypatch):
     from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.stackexchange as se_mod
@@ -272,11 +250,9 @@ def test_zero_doc_commands_return_false(tmp_path, monkeypatch, capsys):
     import argparse
     from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.sitemap as sm_mod
-    import ragpipeline.fetchers.reddit as rd_mod
     import ragpipeline.fetchers.youtube as yt_mod
 
     monkeypatch.setattr(sm_mod, "crawl_site", lambda *a, **kw: [])
-    monkeypatch.setattr(rd_mod, "fetch_reddit", lambda *a, **kw: [])
     monkeypatch.setattr(yt_mod, "fetch_youtube", lambda **kw: [])
     monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
     cfg = _cfg(tmp_path)
@@ -286,11 +262,8 @@ def test_zero_doc_commands_return_false(tmp_path, monkeypatch, capsys):
 
     assert cli.cmd_crawl(ns(url="https://a.example.com/x",
                             max_pages=5, delay=0)) is False
-    assert cli.cmd_ingest_reddit(ns(subreddit="RFEC", limit=5,
-                                    sort="top", delay=0)) is False
     assert cli.cmd_ingest_youtube(ns(urls=["@w2aew"], channel="",
                                      max_videos=3)) is False
     out = capsys.readouterr().out
     assert "no pages fetched" in out
-    assert "no threads fetched" in out
     assert "no transcripts fetched" in out

@@ -10,9 +10,6 @@ from ragpipeline.topics import SourceSpec, Topic, build_args, load_topic
 MANIFEST = """
 topic: rf-engineer
 sources:
-  - type: reddit
-    subreddit: RFEC
-    limit: 100
   - type: url
     url: https://example.com/a
   - type: crawl
@@ -40,10 +37,10 @@ def test_load_topic_all_types(tmp_path):
     topic = load_topic(_write(tmp_path, MANIFEST))
     assert topic.name == "rf-engineer"
     assert [s.type for s in topic.sources] == [
-        "reddit", "url", "crawl", "file", "stackexchange", "youtube",
+        "url", "crawl", "file", "stackexchange", "youtube",
         "book"]
     assert isinstance(topic.sources[0], SourceSpec)
-    assert topic.sources[0].params["subreddit"] == "RFEC"
+    assert topic.sources[0].params["url"] == "https://example.com/a"
 
 
 def test_load_topic_bad_type(tmp_path):
@@ -93,11 +90,6 @@ def test_build_args_overrides_and_youtube():
     assert yt.channel == "@x"
     assert yt.urls == []
     assert yt.max_videos == 10
-    rd = build_args(SourceSpec(type="reddit", params={"subreddit": "RFEC"}),
-                    "c.yaml")
-    assert rd.subreddit == "RFEC"
-    assert rd.limit == 25
-    assert rd.sort == "top"
 
 
 def test_cmd_collect_isolates_failures(tmp_path, monkeypatch, capsys):
@@ -139,8 +131,8 @@ def test_collect_only_filter(tmp_path, monkeypatch):
     ran = []
     monkeypatch.setattr(cli, "cmd_ingest_url",
                         lambda args: ran.append(args.url))
-    monkeypatch.setattr(cli, "cmd_ingest_reddit",
-                        lambda args: ran.append("reddit"))
+    monkeypatch.setattr(cli, "cmd_ingest_stackexchange",
+                        lambda args: ran.append("se"))
     monkeypatch.setattr(cli, "build_embedder",
                         lambda *a, **k: types.SimpleNamespace(warm=lambda: None))
 
@@ -150,10 +142,11 @@ def test_collect_only_filter(tmp_path, monkeypatch):
                       name="config.yaml")
     p = _write(tmp_path, "topic: t\nsources:\n"
                 "  - type: url\n    url: https://a\n"
-                "  - type: reddit\n    subreddit: RFEC\n")
-    cli.main(["collect", str(p), "--only", "reddit",
+                "  - type: stackexchange\n    site: x.stackexchange.com\n"
+                "    tagged: y\n")
+    cli.main(["collect", str(p), "--only", "stackexchange",
               "--config", str(cfg_path)])
-    assert ran == ["reddit"]
+    assert ran == ["se"]
 
 def test_cmd_collect_exits_nonzero_on_failures(tmp_path, monkeypatch):
     from ragpipeline import __main__ as cli
@@ -198,9 +191,13 @@ def test_cmd_collect_only_bogus_type_exits_nonzero(tmp_path, monkeypatch):
 
 def test_build_args_delay_defaults_and_override():
     from ragpipeline.topics import SourceSpec, build_args
-    ns = build_args(SourceSpec(type="reddit"), "c.yaml")
+    ns = build_args(SourceSpec(type="stackexchange",
+                               params={"site": "x", "tagged": "y"}),
+                    "c.yaml")
     assert ns.delay == 1.0
-    ns = build_args(SourceSpec(type="reddit", params={"delay": 4.0}), "c.yaml")
+    ns = build_args(SourceSpec(type="stackexchange",
+                               params={"site": "x", "tagged": "y",
+                                       "delay": 4.0}), "c.yaml")
     assert ns.delay == 4.0
     ns = build_args(SourceSpec(type="stackexchange",
                                params={"site": "x", "tagged": "y"}), "c.yaml")

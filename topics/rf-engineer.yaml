@@ -13,16 +13,6 @@
 topic: rf-engineer
 sources:
   # ---- the job ---------------------------------------------------------
-  - type: reddit
-    subreddit: RFEC
-    sort: top
-    limit: 100
-
-  - type: reddit
-    subreddit: ElectricalEngineering
-    sort: top
-    limit: 50
-
   # SE interview/career questions (no rf-engineer tag exists on SE —
   # verified 2026-12-09 — so general engineering interviews it is)
   - type: stackexchange

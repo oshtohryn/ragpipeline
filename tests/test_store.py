@@ -162,11 +162,11 @@ def test_store_records_stamps_source_meta(tmp_path):
     db = tmp_path / "store.lance"
     chunks = [_chunk(0, "aaa")]
     cls = [_cls(0, "concept", 0.8, "meta summary")]
-    meta = {"source": "reddit-x", "source_url": "https://x/1",
+    meta = {"source": "url-x", "source_url": "https://x/1",
             "collected_at": "2026-12-07"}
     store_records(chunks, cls, FakeEmbedder(), db, meta=meta)
     hit = search(db, FakeEmbedder(), "meta summary", k=1)[0]
-    assert hit.source == "reddit-x"
+    assert hit.source == "url-x"
     assert hit.source_url == "https://x/1"
     assert hit.collected_at == "2026-12-07"
 
@@ -686,3 +686,11 @@ def test_expand_context_does_not_cross_sources(tmp_path):
     # must not leak in even though its index is adjacent
     assert "src b text 1" in expanded[0].text
     assert "src a text 0" not in expanded[0].text
+
+
+def test_format_context_prefers_parent_text():
+    rec = _rec(1, text="small child")
+    rec.parent_text = "BIG parent body"
+    out = format_context([rec])
+    assert "BIG parent body" in out
+    assert "small child" not in out

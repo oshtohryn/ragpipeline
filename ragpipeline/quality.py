@@ -1,6 +1,6 @@
 """Quality filters for scraped content: hashing, language, doc filtering.
 
-Book PDFs bypass these (run_ingest); web/text sources (url, crawl, reddit,
+Book PDFs bypass these (run_ingest); web/text sources (url, crawl,
 SE, YouTube) pass through filter_documents before chunking.
 """
 import hashlib
