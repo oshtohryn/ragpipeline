@@ -132,7 +132,7 @@ def _empty_schema(dim: int = 1024):
         ("title", pa.string()), ("author", pa.string()),
         ("posted_at", pa.string()), ("tags", pa.list_(pa.string())),
         ("thread_id", pa.string()), ("parent_id", pa.string()),
-        ("parent_text", pa.string()),
+        ("parent_text", pa.string()), ("fixes_count", pa.int64()),
         ("language", pa.string()),
         ("vector", ldb_vector(dim)),
     ]
@@ -168,6 +168,7 @@ def _to_record(chunk: Chunk, cls: Classification,
         thread_id=meta.get("thread_id", ""),
         parent_id=meta.get("parent_id", ""),
         parent_text=chunk.parent_text,
+        fixes_count=int(meta.get("fixes_count", 0) or 0),
         language=meta.get("language", ""),
     )
 
@@ -415,6 +416,8 @@ def format_context(records: list[Record], max_chars: int = 6000) -> str:
         meta = f"{rec.source or '?'} | {rec.kind} {rec.score:.2f}"
         if rec.page_start is not None:
             meta += f" | p{rec.page_start}-{rec.page_end}"
+        if getattr(rec, "fixes_count", 0):
+            meta += f" | {rec.fixes_count} fixes"
         parts.append(f"[{i}] ({meta}) {rec.summary or ''}")
         parts.append(rec.parent_text or rec.text or "")
     out = "\n".join(parts)

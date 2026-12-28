@@ -62,6 +62,7 @@ class Record:
     thread_id: str = ""
     parent_id: str = ""
     parent_text: str = ""
+    fixes_count: int = 0
     language: str = ""
 
 

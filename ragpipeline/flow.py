@@ -259,6 +259,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                         "tags": list(doc.tags),
                         "thread_id": doc.thread_id,
                         "parent_id": doc.parent_id,
+                        "fixes_count": getattr(doc, "fixes_count", 0),
                         "language": doc.language,
                     }
             progress.update(chunk_bar, total=len(chunks),

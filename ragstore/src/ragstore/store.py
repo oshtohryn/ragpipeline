@@ -196,6 +196,8 @@ class Store:
             meta = f"{rec.source or '?'} | {rec.kind} {rec.score:.2f}"
             if rec.page_start is not None:
                 meta += f" | p{rec.page_start}-{rec.page_end}"
+            if rec.fixes_count:
+                meta += f" | {rec.fixes_count} fixes"
             parts.append(f"[{i}] ({meta}) {rec.summary or ''}")
             parts.append(rec.parent_text or rec.text or "")
         out = "\n".join(parts)

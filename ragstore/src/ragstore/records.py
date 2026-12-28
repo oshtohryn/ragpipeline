@@ -23,6 +23,7 @@ class Record:
     source_url: str | None = None
     collected_at: str | None = None
     parent_text: str = ""
+    fixes_count: int = 0
 
 
 @dataclass

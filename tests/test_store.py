@@ -694,3 +694,25 @@ def test_format_context_prefers_parent_text():
     out = format_context([rec])
     assert "BIG parent body" in out
     assert "small child" not in out
+
+
+def test_fixes_count_roundtrip_and_context(tmp_path):
+    chunk = _chunk(0, "speech body text")
+    cls = [_cls(0, "argument", 0.5, "s")]
+    db = tmp_path / "store.lance"
+    store_records([chunk], cls, FakeEmbedder(), db,
+                  meta_by_chunk={chunk.chunk_id: {"fixes_count": 2}})
+    hits = search_hybrid(db, FakeEmbedder(), "speech", k=1)
+    assert hits[0].fixes_count == 2
+    out = format_context(hits)
+    assert "| 2 fixes" in out
+
+
+def test_fixes_count_absent_when_zero(tmp_path):
+    chunk = _chunk(0, "clean speech body")
+    cls = [_cls(0, "argument", 0.5, "s")]
+    db = tmp_path / "store.lance"
+    store_records([chunk], cls, FakeEmbedder(), db)
+    hits = search_hybrid(db, FakeEmbedder(), "speech", k=1)
+    assert hits[0].fixes_count == 0
+    assert "fixes" not in format_context(hits)
