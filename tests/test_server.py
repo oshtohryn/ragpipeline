@@ -106,6 +106,30 @@ def test_ask_answers_in_both_languages(monkeypatch):
     assert j["answer"] == {"uk": "так", "en": "yes"}
 
 
+def test_ask_finishes_run_on_llm_answer(monkeypatch):
+    """Finish node: running while the LLM call is in flight, done once
+    the answer reaches the ask-a-store box."""
+    import ragpipeline.llm as llm_mod
+    import ragpipeline.store as store_mod
+    from ragpipeline.events import EventBus
+
+    class FakeLLM:
+        def __init__(self, cfg):
+            pass
+
+        def chat_json(self, system, user, max_tokens=300):
+            return {"uk": "так", "en": "yes"}
+
+    monkeypatch.setattr(llm_mod, "LLMClient", FakeLLM)
+    monkeypatch.setattr(store_mod, "build_embedder", lambda *a, **k: None)
+    monkeypatch.setattr(store_mod, "search_hybrid", lambda db, emb, q, k=3: [])
+    b = EventBus()
+    _client(bus=b).get("/api/ask?store=src1&q=привіт")
+    states = [(e["stage"], e["state"]) for e in b._ring
+              if e.get("stage") == "finish"]
+    assert states == [("finish", "running"), ("finish", "done")]
+
+
 def test_ask_survives_llm_outage(monkeypatch):
     """llama-server down must not sink the ask: context still returned."""
     import ragpipeline.llm as llm_mod

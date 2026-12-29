@@ -55,6 +55,8 @@ GRAPH = {
          "hint": "LanceDB table under data/<slug>/gold"},
         {"id": "ai", "label": "Ask → LLM context",
          "hint": "formats retrieved chunks into the prompt your qwen4 receives"},
+        {"id": "finish", "label": "Finish",
+         "hint": "session over: run stored and the LLM answer on screen"},
     ],
     "edges": [
         {"from": "start", "to": "fetch"},
@@ -74,6 +76,7 @@ GRAPH = {
         {"from": "classify", "to": "embed"},
         {"from": "embed", "to": "store"},
         {"from": "store", "to": "ai"},
+        {"from": "ai", "to": "finish"},
     ],
 }
 
@@ -214,6 +217,10 @@ def create_app(bus=None, data_dir=None):
         # answer in both languages: the question's language first, English
         # as the translation. Retrieval alone is cross-lingual (bge-m3),
         # but the stored chunks are not — this closes that gap.
+        # the Finish node breathes while the LLM call is in flight: it is
+        # only done once the answer actually reaches the ask-a-store box
+        bus.publish({"stage": "finish", "state": "running",
+                     "kind": "waiting for LLM answer…"})
         answer = None
         try:
             from ragpipeline.llm import LLMClient
@@ -224,6 +231,8 @@ def create_app(bus=None, data_dir=None):
                 f"CONTEXT:\n{context}\n\nQUESTION: {q}", max_tokens=500)
         except Exception:
             answer = None   # llama-server down must not sink the ask
+        bus.publish({"stage": "finish", "state": "done",
+                     "blocks": 2 if answer else 0})
         return {"query": q, "store": slug, "hits": hits,
                 "context": context, "answer": answer}
 

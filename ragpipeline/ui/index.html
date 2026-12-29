@@ -228,6 +228,7 @@ const POS = {   // fixed coordinates: stable across refreshes
   parse: [210, 290], figures: [420, 290],
   quality: [630, 170], chunk: [840, 170], classify: [1050, 170],
   embed: [1260, 170], store: [1260, 300], ai: [1260, 430],
+  finish: [1260, 560],
 };
 const NW = 176, NH = 56;   // node size
 const HELP = {              // what each trigger parameter is for
@@ -307,7 +308,8 @@ function markRunPath(cmd, params) {
   for (const g of document.querySelectorAll("#dag .node")) {
     // start carries the run; ai answers asks — neither is a pipeline stage
     const off = !!path && !path.includes(g.dataset.id)
-      && g.dataset.id !== "start" && g.dataset.id !== "ai";
+      && g.dataset.id !== "start" && g.dataset.id !== "ai"
+      && g.dataset.id !== "finish";
     g.classList.toggle("offpath", off);
     let t = g.querySelector("title");
     if (!t) { t = document.createElementNS("http://www.w3.org/2000/svg", "title");
@@ -458,7 +460,7 @@ function handleEvent(ev) {
     g.classList.remove("done", "failed");
     progState[ev.stage] = {start: Date.now()};
     for (const e of edgesFrom(ev.stage)) e.classList.add("flowing");
-    setSub(ev.stage, "running…");
+    setSub(ev.stage, ev.kind || "running…");
   } else if (ev.state === "done") {
     g.classList.remove("running", "failed");
     g.classList.add("done");
@@ -471,7 +473,7 @@ function handleEvent(ev) {
       // light only this run's next edge; replay without an active run
       // (tab opened mid-history) lights nothing
       if (RUNPATH && idx >= 0 &&
-          (RUNPATH[idx + 1] === to || to === "ai"))
+          (RUNPATH[idx + 1] === to || to === "ai" || to === "finish"))
         e.classList.add("traversed");
     }
     // the event carries its own duration (bus stamps it), so a tab that
@@ -623,6 +625,9 @@ $("askbtn").onclick = () => {
   ai?.classList.add("running");
   edge?.classList.add("flowing");
   edge?.classList.remove("traversed");
+  const fe = document.querySelector(
+    '.edge[data-from="ai"][data-to="finish"]');
+  fe?.classList.remove("traversed");
   fetch(`/api/ask?store=${encodeURIComponent($("askbook").value)}&q=${encodeURIComponent(q)}`)
     .then(r => r.json()).then(j => {
       $("askres").textContent = j.context || "(no hits)";
@@ -648,6 +653,8 @@ $("askbtn").onclick = () => {
         `hits=${(j.hits || []).length} · ctx=${(j.context || "").length} chars`);
       edge?.classList.remove("flowing");
       edge?.classList.add("traversed");
+      // the run ends at Finish once the answer is on screen
+      fe?.classList.add("traversed");
     }).catch(() => {
       ai?.classList.remove("running");
       ai?.classList.add("failed");
