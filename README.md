@@ -47,6 +47,8 @@ flowchart LR
   subgraph ING["ingest — per source, checkpointed"]
     F["fetchers<br/>book PDF · url · crawl · SE · youtube"]
       --> Q{"quality gate<br/>min_chars · lingua · SHA-256 dedup"}
+    F -. video .-> VT["speech-to-text + proofread verify<br/>faster-whisper · llama-server fixes"]
+    VT --> Q
     Q --> C["chunker<br/>paragraph / window + overlap"]
     C --> CL["classify & summarize<br/>local llama-server · batched prompts"]
     CL --> E["embedder<br/>bge-m3 · batched vectors"]
@@ -164,6 +166,7 @@ Optional (defaults):
 | `embed_url` | `""` | remote embeddings endpoint — set it to skip torch entirely |
 | `embed_dim` | `1024` | vector width for a *remote* embedder (e.g. 768 for nomic-embed-text) |
 | `rerank_model` | `""` | cross-encoder for search reranking (e.g. `BAAI/bge-reranker-base`) |
+| `whisper_model` | `"large-v3"` | faster-whisper model for video speech-to-text; weights download on first use |
 | `embed_batch_size` | `32` | texts per embedding request — the OOM guard on big ingests |
 | `classify_batch_size` | `8` | passages per classification prompt (fewer round-trips) |
 | `expand_context` | `0` | small-to-big neighbours around each hit; `--expand N` overrides per run |
@@ -244,6 +247,9 @@ python -m ragpipeline ingest-stackexchange electronics.stackexchange.com \
 python -m ragpipeline ingest-youtube --channel @W2AEW --max-videos 20
 python -m ragpipeline ingest-youtube https://youtu.be/xxxx https://youtu.be/yyyy
 
+# local video folder or file (speech-to-text + proofread verify pass)
+python -m ragpipeline ingest-video ~/videos/talks --whisper-model medium
+
 # a local .txt / .md / .html file (exempt from web quality filters)
 python -m ragpipeline ingest-file notes.md
 ```
@@ -295,7 +301,7 @@ sources:
 ```
 
 Valid `type`s: `url`, `crawl`, `file`, `stackexchange`, `youtube`,
-`book`. `ragpipeline/topics.py` knows these types, never
+`video`, `book`. `ragpipeline/topics.py` knows these types, never
 subjects — a new topic is a new YAML file, zero code.
 
 ## Search
@@ -539,7 +545,7 @@ suite runs in ~75s with no server and no model download. One bare
 ragpipeline/            the ingestion package
   __main__.py           CLI (ingest, ingest-url, crawl,
                         ingest-stackexchange, ingest-youtube,
-                        ingest-file, collect, search)
+                        ingest-video, ingest-file, collect, search)
   config.py             YAML config loader
   flow.py               Prefect flows: run_ingest (books) + run_source (web)
   models.py             Document / Chunk / Classification / Record / VideoMeta
