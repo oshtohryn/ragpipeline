@@ -43,6 +43,7 @@
                transition: stroke .35s ease, filter .35s ease; }
   .node text.t { font: 600 12.5px system-ui, sans-serif; fill: var(--ink); }
   .node text.s { font: 10px var(--mono); fill: var(--muted); transition: fill .35s; }
+  .elabel { font: 9px var(--mono); fill: var(--muted); }
   .node circle.dot { fill: var(--idle); transition: fill .35s; }
   .node.running rect { stroke: var(--run); stroke-width: 2;
                        animation: breathe 1.3s ease-in-out infinite; }
@@ -221,11 +222,12 @@
 const POS = {   // fixed coordinates: stable across refreshes
   // start → fetch, then fetch branches on what the source needs:
   // stt/verify (top), quality gate (middle), parse/figures (bottom)
-  start: [-200, 170], fetch: [0, 170],
-  stt: [200, 50], verify: [360, 50],
-  parse: [200, 290], figures: [360, 290],
-  quality: [540, 170], chunk: [700, 170], classify: [860, 170],
-  embed: [1020, 170], store: [1020, 300], ai: [1020, 430],
+  // x-spacing 210 > NW (176): nodes must not overlap in a row
+  start: [-220, 170], fetch: [0, 170],
+  stt: [210, 50], verify: [420, 50],
+  parse: [210, 290], figures: [420, 290],
+  quality: [630, 170], chunk: [840, 170], classify: [1050, 170],
+  embed: [1260, 170], store: [1260, 300], ai: [1260, 430],
 };
 const NW = 176, NH = 56;   // node size
 const HELP = {              // what each trigger parameter is for
@@ -267,6 +269,10 @@ const PATHS = {
 };
 
 function markRunPath(cmd, params) {
+  // fresh edge state per run: ring replay may have lit edges from an
+  // earlier run this tab never saw start
+  for (const e of document.querySelectorAll("#dag .edge"))
+    e.classList.remove("traversed", "flowing", "dimmed");
   const p = params || {};
   const shown = Object.entries(p).filter(([k]) => k !== "cmd")
     .map(([k, v]) => `${k}=${String(v).slice(0, 40)}`).join(" · ");
@@ -282,7 +288,7 @@ function markRunPath(cmd, params) {
   const st = nodeG("start");
   if (st) {
     st.querySelector("text.s").textContent =
-      cmd + (shown ? " · " + shown.slice(0, 46) : "");
+      fit(cmd + (shown ? " · " + shown : ""));
     st.classList.add("done");
   }
   // light the entry edge, then this run's branch out of its first stage;
@@ -335,6 +341,12 @@ function drawGraph() {
                           "data-from": e.from, "data-to": e.to,
                           "marker-end": "url(#arrow)"});
     svg.appendChild(p);
+    if (e.cycle) {
+      // name the self-loop: verify re-proofs while corrections remain
+      const lt = el("text", {x: x1 + 90, y: y1 - 52, class: "elabel"});
+      lt.textContent = "re-proof while fixes remain";
+      svg.appendChild(lt);
+    }
   }
   for (const n of graph.nodes) {
     const [x, y] = POS[n.id];
@@ -361,9 +373,12 @@ function drawGraph() {
     `${Math.max(...ys) + NH + pad - (Math.min(...ys) - pad)}`);
 }
 function nodeG(id) { return document.querySelector(`.node[data-id="${id}"]`); }
+// sub-lines are 10px mono inside a 176px node: ~24 chars fit — ellipsize
+// the rest (the full params stay in the #runinfo banner above the graph)
+const fit = (t, n = 24) => (t && t.length > n) ? t.slice(0, n - 1) + "…" : t;
 function setSub(id, text) {
   const g = nodeG(id);
-  if (g) g.querySelector("text.s").textContent = text;
+  if (g) g.querySelector("text.s").textContent = fit(text);
 }
 function edgesFrom(id) {
   return [...document.querySelectorAll(`.edge[data-from="${id}"]`)];
@@ -453,7 +468,10 @@ function handleEvent(ev) {
       // light only the edge this run actually takes next: a stage that
       // completes must not light sibling branches it never used
       const to = e.getAttribute("data-to");
-      if (!RUNPATH || (idx >= 0 && RUNPATH[idx + 1] === to) || to === "ai")
+      // light only this run's next edge; replay without an active run
+      // (tab opened mid-history) lights nothing
+      if (RUNPATH && idx >= 0 &&
+          (RUNPATH[idx + 1] === to || to === "ai"))
         e.classList.add("traversed");
     }
     // the event carries its own duration (bus stamps it), so a tab that
@@ -626,8 +644,8 @@ $("askbtn").onclick = () => {
       }
       ai?.classList.remove("running");
       ai?.classList.add("done");
-      if (ai) ai.querySelector("text.s").textContent =
-        `hits=${(j.hits || []).length} · ctx=${(j.context || "").length} chars`;
+      if (ai) setSub("ai",
+        `hits=${(j.hits || []).length} · ctx=${(j.context || "").length} chars`);
       edge?.classList.remove("flowing");
       edge?.classList.add("traversed");
     }).catch(() => {
