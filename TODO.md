@@ -47,9 +47,17 @@ Design doc: `docs/superpowers/specs/2026-12-29-process-ui-design.md`.
 
 - [ ] Archify diagram does not show the UI surface (bus → server → browser).
       Add a node when convenient; the dataflow candidate is in `.archify/`.
-- [ ] `/api/ask` returns hits + context but never calls the LLM itself; an
-      "answer" button that chats with the formatted context would close the
-      loop visually (llama-server is already local).
+- [x] `/api/ask` now calls the LLM itself: one call returns `{uk, en}`
+      answers over the formatted context; outage degrades to context-only.
+      The Finish node marks the session end once the answer renders.
+- [ ] Source-quality view: "chances of bad info from a particular source"
+      — per-source trust/accuracy stats surfaced in the UI (asked for in
+      the process-UI round, never shipped).
+- [ ] Richer metrics per stage (tokens/s, embed throughput, LLM latency)
+      beyond chars/fixes/hits currently on node sub-lines.
+- [ ] LanceDB entity/relation graph: clickable entities showing their
+      sources and that the LLM reads from them (asked for in the process-UI
+      round; would live under the store frame).
 
 ## Handoff notes
 
