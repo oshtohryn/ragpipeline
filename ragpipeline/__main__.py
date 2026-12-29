@@ -58,7 +58,9 @@ def cmd_ingest_url(args):
                    cfg.embed_batch_size)
     slug = _source_slug(url)
     root = ensure_layout(Path(cfg.data_dir) / slug)
+    emit("fetch", "running", kind="url", url=url)
     doc = fetch_url(url, source=slug, bronze_root=root)
+    emit("fetch", "done", chars=len(doc.text))
     validate_document_guard(doc)
     run_source([doc], cfg, Path(cfg.data_dir), slug, embedder=embedder)
 
@@ -77,8 +79,11 @@ def cmd_crawl(args):
                    cfg.embed_batch_size)
     slug = _source_slug(url)
     root = ensure_layout(Path(cfg.data_dir) / slug)
+    emit("fetch", "running", kind="crawl", url=url,
+         max_pages=args.max_pages)
     docs = crawl_site(url, source=slug, max_pages=args.max_pages,
                       delay=args.delay, bronze_root=root)
+    emit("fetch", "done", docs=len(docs))
     if not docs:
         logger.warning("crawl fetched no pages from %s", url)
         print("no pages fetched")
@@ -97,11 +102,14 @@ def cmd_ingest_stackexchange(args):
                    cfg.embed_batch_size)
     slug = se_slug(args.site, args.tagged)
     root = ensure_layout(Path(cfg.data_dir) / slug)
+    emit("fetch", "running", kind="stackexchange", site=args.site,
+         tagged=args.tagged)
     docs = fetch_stackexchange(
         args.site, args.tagged,
         max_questions=args.max, min_score=args.min_score,
         min_answer_score=args.min_answer_score, delay=args.delay,
         bronze_root=root, api_key=cfg.se_api_key)
+    emit("fetch", "done", docs=len(docs))
     if not docs:
         logger.warning("stackexchange fetch returned no questions "
                        "for %s tagged %s", args.site, args.tagged)
@@ -136,9 +144,12 @@ def cmd_ingest_youtube(args):
         else:
             slug = f"yt-{slugify(first)}"
     root = ensure_layout(Path(cfg.data_dir) / slug)
+    emit("fetch", "running", kind="youtube transcripts",
+         targets=(args.urls or []) + ([args.channel] if args.channel else []))
     docs = fetch_youtube(targets=args.urls, channel=args.channel,
                          max_videos=args.max_videos, bronze_root=root,
                          source=slug)
+    emit("fetch", "done", docs=len(docs))
     if not docs:
         logger.warning("youtube fetch returned no transcripts")
         print("no transcripts fetched")
@@ -175,8 +186,11 @@ def cmd_ingest_video(args):
     model = args.whisper_model or cfg.whisper_model
     for v in videos:
         slug = f"vid-{slugify(v.stem)}"
+        emit("fetch", "running", kind="video+stt", file=v.name,
+             model=model)
         emit("stt", "running", file=v.name, model=model)
         doc = fetch_video(v, slug, model=model)
+        emit("fetch", "done", file=v.name, chars=len(doc.text))
         emit("stt", "done", file=v.name, chars=len(doc.text))
         emit("verify", "running")
         text, fixes = verify_transcript(doc.text, client)
@@ -224,7 +238,9 @@ def cmd_ingest_file(args):
     embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim,
                    cfg.embed_batch_size)
     slug = slugify(path.stem)
+    emit("fetch", "running", kind="file", file=path.name)
     doc = fetch_file(path)
+    emit("fetch", "done", chars=len(doc.text))
     validate_document_guard(doc)
     # user files are exempt from web quality filters — a short personal
     # note is the whole point of the store, not noise to drop
@@ -381,6 +397,12 @@ def cmd_search(args):
 
 
 def main(argv=None):
+    import os
+
+    from ragpipeline import events as _events
+    if os.environ.get("RAGPIPELINE_EVENTS_STDOUT") == "1":
+        # running as a child of the UI server: events go back over stdout
+        _events.STDOUT_MODE = True
     # Windows consoles default to cp1252; summaries/text can contain
     # any unicode (Ω, –, emoji) — print as UTF-8 everywhere.
     for stream in (sys.stdout, sys.stderr):
@@ -483,7 +505,10 @@ def main(argv=None):
         p.error("search requires --book <slug> or --all")
 
     try:
-        emit("run", "start", cmd=args.cmd)
+        emit("run", "start", cmd=args.cmd,
+             params={k: v for k, v in vars(args).items()
+                     if v not in (None, "", False)
+                     and k not in ("func", "config")})
         result = args.func(args)
         emit("run", "done" if result is not False else "failed",
              cmd=args.cmd)

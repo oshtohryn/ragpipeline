@@ -23,6 +23,11 @@ def _fmt_ts(sec: float) -> str:
     return f"{m:02d}:{s:02d}"
 
 
+# Whisper models are heavy (large-v3 ≈ 3 GB); a triggered run inside the
+# long-lived UI server would pin one copy per call. Cache per model name.
+_STT_MODELS: dict = {}
+
+
 def _default_stt(model: str):
     def stt(path: Path) -> list[tuple[float, str]]:
         try:
@@ -36,7 +41,11 @@ def _default_stt(model: str):
             # device/compute pinned: ctranslate2 otherwise probes for CUDA
             # and dies on missing cublas DLLs on CPU-only boxes; int8 also
             # halves the RAM footprint.
-            wm = WhisperModel(model, device="cpu", compute_type="int8")
+            wm = _STT_MODELS.get(model)
+            if wm is None:
+                wm = WhisperModel(model, device="cpu",
+                                  compute_type="int8")
+                _STT_MODELS[model] = wm
             segments, _info = wm.transcribe(str(path))
         except Exception as exc:
             raise RuntimeError(

@@ -1,5 +1,4 @@
 """Process-UI server: index, graph spec, SSE replay, trigger, analytics."""
-import time
 
 from fastapi.testclient import TestClient
 
@@ -31,21 +30,33 @@ def test_events_replays_ring_for_late_joiners():
     assert "hello" in body
 
 
-def test_trigger_builds_argv_and_runs_in_thread(monkeypatch):
-    from ragpipeline import __main__ as cli
-    seen = []
-    monkeypatch.setattr(cli, "main", lambda argv: seen.append(argv))
+def test_trigger_builds_argv_and_spawns_child(monkeypatch):
+    # runs happen in a child process: models load there and are reclaimed
+    # when it exits, so the long-lived server never accumulates them
+    import subprocess as sp
+    seen = {}
+
+    class FakeProc:
+        stdout = []
+
+        def wait(self):
+            return 0
+
+    def fake_popen(argv, **kw):
+        seen["argv"] = argv
+        seen["env"] = kw.get("env") or {}
+        return FakeProc()
+
+    monkeypatch.setattr(sp, "Popen", fake_popen)
     c = _client()
     r = c.post("/api/trigger", json={
         "cmd": "ingest-video",
         "params": {"path": "./videos", "whisper_model": "small"}})
     assert r.json()["started"] is True
-    for _ in range(100):
-        if seen:
-            break
-        time.sleep(0.02)
-    assert seen and seen[0][:3] == ["ingest-video", "--path", "./videos"]
-    assert "--whisper-model" in seen[0] and "small" in seen[0]
+    # argv = [interpreter, -m, ragpipeline, <cmd>…]
+    assert seen["argv"][3:6] == ["ingest-video", "--path", "./videos"]
+    assert "--whisper-model" in seen["argv"] and "small" in seen["argv"]
+    assert seen["env"]["RAGPIPELINE_EVENTS_STDOUT"] == "1"
 
 
 def test_trigger_rejects_unknown_cmd():

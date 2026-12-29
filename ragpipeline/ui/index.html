@@ -48,6 +48,8 @@
                        animation: breathe 1.3s ease-in-out infinite; }
   .node.running circle.dot { fill: var(--run); animation: blink 1s ease-in-out infinite; }
   .node.running text.s { fill: var(--run); }
+  .node.offpath rect { stroke-dasharray: 4 5; opacity: .5; }
+  .node.offpath text { opacity: .55; }
   .node.done rect { stroke: var(--done); stroke-width: 2; }
   .node.done circle.dot { fill: var(--done); }
   .node.done text.s { fill: var(--done); }
@@ -95,6 +97,8 @@
   button { cursor: pointer; background: var(--accent); border-color: var(--accent);
            color: #fff; font-weight: 600; transition: filter .15s, transform .05s; }
   button:hover { filter: brightness(1.08); }
+  button.ghost { background: transparent; border-color: var(--line); color: var(--muted);
+                 font-weight: 400; padding: 7px 12px; }
   button:active { transform: translateY(1px); }
   .hint { font-size: 11px; color: var(--muted); margin-top: 3px; }
   @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
@@ -150,6 +154,7 @@
   <div style="display:flex;flex-direction:column;gap:16px">
     <section class="card" id="graphcard">
       <h2>Pipeline DAG — nodes breathe green while running, edges flow</h2>
+      <div id="runinfo" class="sub" style="margin-bottom:6px"></div>
       <svg id="dag" role="img" aria-label="pipeline graph"></svg>
     </section>
     <section class="card">
@@ -182,6 +187,8 @@
       <div style="display:flex;gap:8px;margin-top:8px">
         <input id="askq" placeholder="query…" style="flex:1">
         <button id="askbtn">Ask</button>
+        <button id="refreshbtn" class="ghost" title="reload store list and ask dropdown"
+                >↻ stores</button>
       </div>
       <div id="askres"></div>
     </section>
@@ -218,6 +225,33 @@ function el(tag, attrs) {
   for (const k in attrs) e.setAttribute(k, attrs[k]);
   return e;
 }
+// which nodes a command actually exercises; the rest dim as off-path
+const PATHS = {
+  "ingest-youtube": ["fetch", "quality", "chunk", "classify", "embed", "store"],
+  "ingest-url": ["fetch", "quality", "chunk", "classify", "embed", "store"],
+  "ingest-file": ["fetch", "quality", "chunk", "classify", "embed", "store"],
+  "ingest-stackexchange": ["fetch", "quality", "chunk", "classify", "embed", "store"],
+  "crawl": ["fetch", "quality", "chunk", "classify", "embed", "store"],
+  "ingest-video": ["stt", "verify", "fetch", "quality", "chunk",
+                   "classify", "embed", "store"],
+};
+
+function markRunPath(cmd, params) {
+  const p = params || {};
+  const shown = Object.entries(p).filter(([k]) => k !== "cmd")
+    .map(([k, v]) => `${k}=${String(v).slice(0, 40)}`).join(" · ");
+  $("runinfo").textContent = `run: ${cmd}${shown ? " · " + shown : ""}`;
+  const path = PATHS[cmd];
+  for (const g of document.querySelectorAll("#dag .node")) {
+    const off = !!path && !path.includes(g.dataset.id);
+    g.classList.toggle("offpath", off);
+    let t = g.querySelector("title");
+    if (!t) { t = document.createElementNS("http://www.w3.org/2000/svg", "title");
+              g.appendChild(t); }
+    t.textContent = off ? "not on this run's path" : "";
+  }
+}
+
 function drawGraph() {
   const svg = $("dag");
   svg.innerHTML = "";
@@ -328,6 +362,9 @@ function handleEvent(ev) {
   if (ev.stage === "run") {
     $("status").textContent = ev.state === "start" ? "running…" :
       ev.state === "failed" ? "failed" : `done: ${ev.cmd || ""}`.trim();
+    // a finished run wrote new rows to LanceDB: show them without reload
+    if (ev.state !== "start") setTimeout(loadStores, 500);
+    if (ev.state === "start") markRunPath(ev.cmd, ev.params);
     return;
   }
   const g = nodeG(ev.stage);
@@ -436,6 +473,7 @@ function showRecord(r) {
 }
 function loadStores() {
   fetch("/api/analytics").then(r => r.json()).then(j => {
+    const prevAsk = $("askbook").value;
     const tb = $("stores");
     tb.innerHTML = "";
     if (!j.stores.length) {
@@ -462,10 +500,12 @@ function loadStores() {
       o.value = o.textContent = s.slug;
       sel.appendChild(o);
     }
+    if ([...sel.options].some(o => o.value === prevAsk)) sel.value = prevAsk;
   });
 }
 
 /* ---- ask panel ---- */
+$("refreshbtn").onclick = loadStores;
 $("askbtn").onclick = () => {
   const q = $("askq").value.trim();
   if (!q || !$("askbook").value) return;

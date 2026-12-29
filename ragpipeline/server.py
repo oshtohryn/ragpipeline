@@ -218,18 +218,32 @@ def create_app(bus=None, data_dir=None):
         for name, flag in spec["flags"].items():
             if params.get(name) not in (None, ""):
                 argv += [flag, str(params[name])]
-        from ragpipeline import __main__ as cli
+        # Child process, not a thread: models (embedder, whisper) load in
+        # the child and are reclaimed when it exits — a long-lived server
+        # must not accumulate them run after run, and an OOM kills the
+        # child instead of the UI. Events stream back as stdout JSON lines.
+        import os
+        import subprocess
+        import sys
 
-        def run():
-            try:
-                cli.main(argv)
-            except SystemExit:
-                pass
-            except Exception as exc:      # surfaced in the UI log pane
-                bus.publish({"kind": "log", "level": "ERROR",
-                             "line": f"{cmd}: {exc}"})
+        env = {**os.environ, "RAGPIPELINE_EVENTS_STDOUT": "1"}
+        proc = subprocess.Popen([sys.executable, "-m", "ragpipeline", *argv],
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", env=env)
 
-        threading.Thread(target=run, daemon=True).start()
+        def pump(proc, cmd):
+            for line in proc.stdout:
+                line = line.strip()
+                if line.startswith("{"):
+                    try:
+                        bus.publish(json.loads(line))
+                    except Exception:
+                        pass  # a stray brace line must not sink the run
+            if proc.wait() != 0:
+                bus.publish({"stage": "run", "state": "failed", "cmd": cmd})
+
+        threading.Thread(target=pump, args=(proc, cmd), daemon=True).start()
         return {"started": True, "argv": argv}
 
     return app

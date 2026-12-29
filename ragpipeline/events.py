@@ -8,6 +8,7 @@ resume with `replay(last_id)` instead of missing everything between.
 A slow subscriber never blocks the pipeline: its queue is capped and full
 queues drop events — the client resyncs via Last-Event-ID.
 """
+import json
 import logging
 import time
 import queue
@@ -15,6 +16,10 @@ import threading
 from collections import deque
 
 SUB_QUEUE = 200
+# Set by main() when RAGPIPELINE_EVENTS_STDOUT=1: the process is a child of
+# the UI server, so events travel back as stdout JSON lines instead of an
+# in-process fan-out (memory then dies with the child, not the server).
+STDOUT_MODE = False
 
 
 class EventBus:
@@ -26,6 +31,11 @@ class EventBus:
 
     def publish(self, event: dict) -> int:
         """Assign an id, keep it in the ring, fan out to subscribers."""
+        if STDOUT_MODE:
+            try:
+                print(json.dumps(event), flush=True)
+            except Exception:
+                pass  # stdout must never sink a run
         with self._lock:
             self._seq += 1
             event["id"] = self._seq
