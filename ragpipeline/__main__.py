@@ -205,8 +205,12 @@ def cmd_ui(args):
             lg.addHandler(BusLogHandler(bus))
     import uvicorn
     print(f"process UI on http://127.0.0.1:{args.port}")
-    uvicorn.run(create_app(), host="127.0.0.1", port=args.port,
-                log_level="warning")
+    try:
+        uvicorn.run(create_app(), host="127.0.0.1", port=args.port,
+                    log_level="warning")
+    except OSError as exc:   # e.g. another ui already holds the port
+        print(f"port {args.port} in use — another `ragpipeline ui` is "
+              f"running; pass --port N or stop it first. ({exc})")
 
 
 def cmd_ingest_file(args):

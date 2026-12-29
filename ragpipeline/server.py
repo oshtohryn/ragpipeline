@@ -182,23 +182,23 @@ def create_app(bus=None, data_dir=None):
                             for r in rows]}
 
     @app.get("/api/ask")
-    def ask(q: str, book: str = "", limit: int = 3):
+    def ask(q: str, store: str = "", limit: int = 3):
         """Query → hybrid search → formatted context: the LLM's view."""
         from ragpipeline.config import load_config
         from ragpipeline.store import build_embedder, format_context
         cfg = load_config("config.yaml")
         embedder = build_embedder(cfg.embed_model, cfg.embed_url,
                                   cfg.embed_dim, cfg.embed_batch_size)
-        slug = book or _first_store(cfg.data_dir)
+        slug = store or _first_store(cfg.data_dir)
         if not slug:
-            return {"query": q, "book": None, "hits": [], "context": ""}
+            return {"query": q, "store": None, "hits": [], "context": ""}
         from ragpipeline.store import search_hybrid
         db = gold_store_path(Path(cfg.data_dir) / slug)
         recs = search_hybrid(db, embedder, q, k=limit)
         hits = [{"chunk_id": r.chunk_id, "kind": r.kind,
                  "text": r.text[:400]}
                 for r in recs]
-        return {"query": q, "book": slug, "hits": hits,
+        return {"query": q, "store": slug, "hits": hits,
                 "context": format_context(recs)}
 
     @app.post("/api/trigger")

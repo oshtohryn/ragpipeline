@@ -296,7 +296,7 @@ function tickProgress() {
     const secs = Math.round((now - st.start) / 1000);
     if (st.finished) {
       row.classList.add("done");
-      row.querySelector(".lbl").textContent = `${stage} done · ${secs}s`;
+      row.querySelector(".lbl").textContent = `${stage} done · ${st.elapsed}s`;
       row.querySelector(".bar i").style.width = "100%";
     } else if (st.total && st.done) {
       const pct = Math.min(100, Math.round(st.done / st.total * 100));
@@ -352,7 +352,12 @@ function handleEvent(ev) {
       e.classList.add("traversed");
     }
     const st = progState[ev.stage];
-    if (st) { st.finished = true; st.done = st.total || 1; tickProgress(); }
+    if (st) {
+      st.finished = true;
+      st.elapsed = Math.round((Date.now() - st.start) / 1000);  // freeze, don't keep counting
+      st.done = st.total || 1;
+      tickProgress();
+    }
     const bits = Object.entries(ev).filter(([k]) => k !== "stage" && k !== "state")
       .map(([k, v]) => `${k}=${v}`);
     setSub(ev.stage, bits.join(" · ") || "done");
