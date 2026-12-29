@@ -526,7 +526,7 @@ stores where recall is already 0.875–1.0 at k=8.
 ## Tests & repo hygiene
 
 ```bash
-.venv/Scripts/python -m pytest -q           # 257 tests, no network/LLM needed
+.venv/Scripts/python -m pytest -q           # 264 tests, no network/LLM needed
 ```
 
 Tests use fake HTTP transports and fake embedders throughout — the
@@ -560,7 +560,7 @@ topics/                 topic manifests (rf-engineer.yaml)
 evals/                  seeded question files (3 stores)
 scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
 docs/                   design doc, plan, architecture-diagram.html
-tests/                  250 tests
+tests/                  264 tests
 docs/superpowers/       design doc + implementation plan
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```
