@@ -33,7 +33,10 @@ def _default_stt(model: str):
                 f"transcribe {path.name} with model {model!r}: "
                 f"uv sync (or pip install faster-whisper)") from exc
         try:
-            wm = WhisperModel(model)  # downloads weights on first use
+            # device/compute pinned: ctranslate2 otherwise probes for CUDA
+            # and dies on missing cublas DLLs on CPU-only boxes; int8 also
+            # halves the RAM footprint.
+            wm = WhisperModel(model, device="cpu", compute_type="int8")
             segments, _info = wm.transcribe(str(path))
         except Exception as exc:
             raise RuntimeError(
