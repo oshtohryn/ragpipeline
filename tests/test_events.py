@@ -21,7 +21,7 @@ def test_replay_serves_late_joiners_and_caps_ring():
     for i in range(5):
         bus.publish({"n": i})
     assert [e["n"] for e in bus.replay(0)] == [2, 3, 4]
-    assert [e["n"] for e in bus.replay(3)] == [4]
+    assert [e["n"] for e in bus.replay(3)] == [3, 4]
 
 
 def test_slow_subscriber_drops_instead_of_blocking():

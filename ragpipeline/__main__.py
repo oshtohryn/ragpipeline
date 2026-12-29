@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from ragpipeline.config import load_config
+from ragpipeline.events import emit
 from ragpipeline.guardrails import GuardrailError, validate_url
 from ragpipeline.logging_setup import setup_logging
 from ragpipeline.medallion import ensure_layout, gold_store_path
@@ -174,8 +175,12 @@ def cmd_ingest_video(args):
     model = args.whisper_model or cfg.whisper_model
     for v in videos:
         slug = f"vid-{slugify(v.stem)}"
+        emit("stt", "running", file=v.name, model=model)
         doc = fetch_video(v, slug, model=model)
+        emit("stt", "done", file=v.name, chars=len(doc.text))
+        emit("verify", "running")
         text, fixes = verify_transcript(doc.text, client)
+        emit("verify", "done", fixes=fixes)
         doc.text = text
         doc.fixes_count = fixes
         if not text.strip():
@@ -184,6 +189,21 @@ def cmd_ingest_video(args):
             continue
         run_source([doc], cfg, Path(cfg.data_dir), slug,
                    embedder=embedder)
+
+
+def cmd_ui(args):
+    """Serve the process-visibility UI: live DAG, logs, analytics, trigger."""
+    import logging
+
+    from ragpipeline.events import BusLogHandler, bus
+    from ragpipeline.server import create_app
+    root = logging.getLogger()
+    if not any(isinstance(h, BusLogHandler) for h in root.handlers):
+        root.addHandler(BusLogHandler(bus))
+    import uvicorn
+    print(f"process UI on http://127.0.0.1:{args.port}")
+    uvicorn.run(create_app(), host="127.0.0.1", port=args.port,
+                log_level="warning")
 
 
 def cmd_ingest_file(args):
@@ -424,6 +444,10 @@ def main(argv=None):
     pf.add_argument("--config", default="config.yaml")
     pf.set_defaults(func=cmd_ingest_file)
 
+    pu2 = sub.add_parser("ui", help="serve the process-visibility UI")
+    pu2.add_argument("--port", type=int, default=8400)
+    pu2.set_defaults(func=cmd_ui)
+
     ps = sub.add_parser("search", help="search ingested knowledge")
     ps.add_argument("query")
     ps.add_argument("--config", default="config.yaml")
@@ -452,7 +476,10 @@ def main(argv=None):
         p.error("search requires --book <slug> or --all")
 
     try:
-        args.func(args)
+        emit("run", "start", cmd=args.cmd)
+        result = args.func(args)
+        emit("run", "done" if result is not False else "failed",
+             cmd=args.cmd)
     except GuardrailError as e:
         logger.error("guardrail: %s", e)
         print(f"error: {e}", file=sys.stderr)

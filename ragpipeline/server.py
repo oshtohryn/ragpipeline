@@ -1,0 +1,223 @@
+"""Local web server for the process-visibility UI.
+
+Serves one vanilla-JS page (`ui/index.html`) plus a small JSON/SSE API:
+
+- ``GET /api/events``     SSE stream of bus events (stage states + logs),
+                          resumable via ``last_event_id``.
+- ``GET /api/graph``      the pipeline DAG spec, cycles included.
+- ``GET /api/analytics``  per-store record counts, kind histograms and
+                          fixes totals read live from LanceDB.
+- ``GET /api/store/{slug}`` sample records for the entity explorer.
+- ``GET /api/ask``        query → hybrid search → formatted context: what
+                          an LLM would actually receive from a store.
+- ``POST /api/trigger``   start a pipeline command in a background thread.
+
+Single operator tenant, localhost only, no auth in v1.
+"""
+import json
+import queue
+import threading
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse, StreamingResponse
+
+from ragpipeline.events import bus as _default_bus
+from ragpipeline.medallion import gold_store_path
+
+UI_DIR = Path(__file__).parent / "ui"
+
+# The DAG the UI draws. Cycle edges (verify self-loop) are drawn curved and
+# pulse when their event fires; pending nodes answer "what is left".
+GRAPH = {
+    "nodes": [
+        {"id": "fetch", "label": "Fetch",
+         "hint": "url / crawl / file / stackexchange / youtube"},
+        {"id": "stt", "label": "Speech-to-text",
+         "hint": "video files → timestamped transcript (faster-whisper)"},
+        {"id": "verify", "label": "Proofread verify",
+         "hint": "local LLM lists mishearings; fixes applied, re-proofs"},
+        {"id": "quality", "label": "Quality gate",
+         "hint": "min_chars + language filter before chunking"},
+        {"id": "parse", "label": "Parse PDF",
+         "hint": "book path only: text + figures extraction"},
+        {"id": "figures", "label": "Extract figures",
+         "hint": "book path only"},
+        {"id": "chunk", "label": "Chunk (small-to-big)",
+         "hint": "~300-token children indexed, ~1500-token parents returned"},
+        {"id": "classify", "label": "Classify",
+         "hint": "local LLM assigns kind + ranks relevance"},
+        {"id": "embed", "label": "Embed",
+         "hint": "bge-m3, 1024-dim vectors"},
+        {"id": "store", "label": "Store",
+         "hint": "LanceDB table under data/<slug>/gold"},
+    ],
+    "edges": [
+        {"from": "fetch", "to": "quality"},
+        {"from": "stt", "to": "verify"},
+        {"from": "verify", "to": "verify", "cycle": True},
+        {"from": "verify", "to": "chunk"},
+        {"from": "quality", "to": "chunk"},
+        {"from": "parse", "to": "figures"},
+        {"from": "figures", "to": "chunk"},
+        {"from": "chunk", "to": "classify"},
+        {"from": "classify", "to": "embed"},
+        {"from": "embed", "to": "store"},
+    ],
+}
+
+# Parameter pickers for POST /api/trigger: name → (flag, help text).
+TRIGGER_PARAMS = {
+    "ingest-url": {"positional": ["url"], "flags": {}},
+    "ingest-file": {"positional": ["path"], "flags": {}},
+    "ingest-video": {"positional": [], "flags": {
+        "path": "--path", "whisper_model": "--whisper-model"}},
+    "ingest-youtube": {"positional": [], "flags": {
+        "channel": "--channel", "max_videos": "--max-videos"}},
+    "ingest-stackexchange": {"positional": [], "flags": {
+        "site": "--site", "tagged": "--tagged", "max": "--max"}},
+    "crawl": {"positional": ["url"], "flags": {
+        "max_pages": "--max-pages", "delay": "--delay"}},
+}
+
+
+def create_app(bus=None, data_dir=None):
+    bus = _default_bus if bus is None else bus
+    app = FastAPI(title="ragpipeline process UI")
+
+    @app.get("/", response_class=HTMLResponse)
+    def index():
+        return (UI_DIR / "index.html").read_text(encoding="utf-8")
+
+    @app.get("/api/graph")
+    def graph():
+        return GRAPH
+
+    @app.get("/api/events")
+    def events(last_event_id: int = 0, max_events: int | None = None):
+        q = bus.subscribe()
+        replayed = bus.replay(last_event_id)
+
+        def stream():
+            sent = 0
+            try:
+                for ev in replayed:
+                    yield _sse(ev)
+                    sent += 1
+                    if max_events and sent >= max_events:
+                        return
+                while True:
+                    try:
+                        ev = q.get(timeout=15)
+                    except queue.Empty:
+                        yield ": keepalive\n\n"   # comment keeps proxy open
+                        continue
+                    yield _sse(ev)
+                    sent += 1
+                    if max_events and sent >= max_events:
+                        return
+            finally:
+                bus.unsubscribe(q)
+
+        return StreamingResponse(stream(), media_type="text/event-stream")
+
+    @app.get("/api/analytics")
+    def analytics():
+        root = Path(data_dir) if data_dir else None
+        stores = []
+        if root and root.is_dir():
+            for child in sorted(root.iterdir()):
+                db = gold_store_path(child)
+                if not (child / "gold" / "store.lance").exists():
+                    continue
+                import lancedb
+                table = lancedb.connect(str(db)).open_table("chunks")
+                rows = table.to_arrow().to_pylist()
+                kinds: dict = {}
+                fixes = 0
+                for r in rows:
+                    kinds[r.get("kind") or "?"] = kinds.get(
+                        r.get("kind") or "?", 0) + 1
+                    fixes += int(r.get("fixes_count") or 0)
+                stores.append({"slug": child.name, "records": len(rows),
+                               "kinds": kinds, "fixes": fixes})
+        return {"stores": stores}
+
+    @app.get("/api/store/{slug}")
+    def store(slug: str, limit: int = 5):
+        import lancedb
+        from ragpipeline.config import load_config
+        cfg = load_config(None)
+        db = gold_store_path(Path(cfg.data_dir) / slug)
+        if not (Path(cfg.data_dir) / slug / "gold" / "store.lance").exists():
+            return {"slug": slug, "records": []}
+        table = lancedb.connect(str(db)).open_table("chunks")
+        rows = table.to_arrow().to_pylist()[:limit]
+        keep = ("chunk_id", "kind", "source", "title", "text", "fixes_count",
+                "parent_id", "score")
+        return {"slug": slug,
+                "records": [{k: r.get(k) for k in keep if r.get(k) is not None}
+                            for r in rows]}
+
+    @app.get("/api/ask")
+    def ask(q: str, book: str = "", limit: int = 3):
+        """Query → hybrid search → formatted context: the LLM's view."""
+        from ragpipeline.config import load_config
+        from ragpipeline.store import build_embedder, format_context
+        cfg = load_config(None)
+        embedder = build_embedder(cfg.embed_model, cfg.embed_url,
+                                  cfg.embed_dim, cfg.embed_batch_size)
+        slug = book or _first_store(cfg.data_dir)
+        if not slug:
+            return {"query": q, "book": None, "hits": [], "context": ""}
+        from ragpipeline.store import search_hybrid
+        db = gold_store_path(Path(cfg.data_dir) / slug)
+        recs = search_hybrid(db, embedder, q, k=limit)
+        hits = [{"chunk_id": r.chunk_id, "kind": r.kind,
+                 "text": r.text[:400]}
+                for r in recs]
+        return {"query": q, "book": slug, "hits": hits,
+                "context": format_context(recs)}
+
+    @app.post("/api/trigger")
+    def trigger(payload: dict):
+        cmd = payload.get("cmd", "")
+        params = payload.get("params") or {}
+        spec = TRIGGER_PARAMS.get(cmd)
+        if not spec:
+            return {"started": False, "error": f"unknown cmd {cmd!r}"}
+        argv = [cmd]
+        for name in spec["positional"]:
+            argv.append(str(params.get(name, "")))
+        for name, flag in spec["flags"].items():
+            if params.get(name) not in (None, ""):
+                argv += [flag, str(params[name])]
+        from ragpipeline import __main__ as cli
+
+        def run():
+            try:
+                cli.main(argv)
+            except SystemExit:
+                pass
+            except Exception as exc:      # surfaced in the UI log pane
+                bus.publish({"kind": "log", "level": "ERROR",
+                             "line": f"{cmd}: {exc}"})
+
+        threading.Thread(target=run, daemon=True).start()
+        return {"started": True, "argv": argv}
+
+    return app
+
+
+def _sse(ev: dict) -> str:
+    return f"data: {json.dumps(ev)}\n\n"
+
+
+def _first_store(data_dir):
+    root = Path(data_dir)
+    if not root.is_dir():
+        return None
+    for child in sorted(root.iterdir()):
+        if (child / "gold" / "store.lance").exists():
+            return child.name
+    return None

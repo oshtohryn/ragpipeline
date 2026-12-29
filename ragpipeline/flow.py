@@ -29,6 +29,7 @@ if not (_cert and Path(_cert).exists()):
 from prefect import flow, get_run_logger, task
 
 from ragpipeline.config import Config
+from ragpipeline.events import emit
 from ragpipeline.guardrails import validate_config, validate_document
 from ragpipeline.llm import LLMClient
 from ragpipeline.logging_setup import setup_logging
@@ -108,12 +109,14 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             if cached is not None:
                 logger.info("[parse] checkpoint found, skipping")
                 return [_reconstruct(Page, c) for c in cached]
+            emit("parse", "running", source=pdf_path.name)
             logger.info("[parse] extracting text from %s", pdf_path.name)
             pages = parse_pdf(
                 pdf_path,
                 progress=lambda step, total: progress.update(
                     parse_bar, total=total, completed=step))
             save_stage(root, "parse", [asdict(p) for p in pages])
+            emit("parse", "done", pages=len(pages))
             logger.info("[parse] done: %d pages", len(pages))
             return pages
 
@@ -123,12 +126,14 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             if cached is not None:
                 logger.info("[figures] checkpoint found, skipping")
                 return [_reconstruct(Figure, c) for c in cached]
+            emit("figures", "running")
             logger.info("[figures] extracting figures")
             figs = extract_figures(
                 pdf_path, book, gold_figures_dir(root), pages,
                 progress=lambda step, total: progress.update(
                     fig_bar, total=total, completed=step))
             save_stage(root, "figures", [asdict(f) for f in figs])
+            emit("figures", "done", figures=len(figs))
             logger.info("[figures] done: %d figures", len(figs))
             return figs
 
@@ -138,9 +143,11 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             if cached is not None:
                 logger.info("[chunks] checkpoint found, skipping")
                 return [_reconstruct(Chunk, c) for c in cached]
+            emit("chunk", "running")
             chunks = small_to_big(chunk_pages(pages, book), book)
             progress.update(chunk_bar, total=len(chunks), completed=len(chunks))
             save_stage(root, "chunks", [asdict(c) for c in chunks])
+            emit("chunk", "done", chunks=len(chunks))
             logger.info("[chunks] done: %d chunks", len(chunks))
             return chunks
 
@@ -150,6 +157,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             if cached is not None:
                 logger.info("[classify] checkpoint found, skipping")
                 return [_reconstruct(Classification, c) for c in cached]
+            emit("classify", "running", chunks=len(chunks))
             logger.info("[classify] classifying %d chunks via %s",
                         len(chunks), config.llm_url)
             cls = classify_and_rank(
@@ -158,14 +166,17 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
                 progress=lambda step, total: progress.update(
                     cls_bar, total=total, completed=step))
             save_stage(root, "classifications", [asdict(c) for c in cls])
+            emit("classify", "done", classified=len(cls))
             logger.info("[classify] done: %d classifications", len(cls))
             return cls
 
         @task(name="store")
         def t_store(chunks, cls, figures):
             db = gold_store_path(root)
+            emit("embed", "running")
             logger.info("[store] embedding + writing %s", db)
             store_records(chunks, cls, embedder, db, figures=figures)
+            emit("store", "done", records=len(chunks))
             save_stage(root, "done", {"chunks": len(chunks),
                                       "figures": len(figures)})
             logger.info("[store] done: %d chunks, %d figures",
@@ -203,6 +214,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             documents, config.min_chars, config.languages)
         for doc_id, reason in drops:
             logger.info("[quality] dropped %s: %s", doc_id, reason)
+        emit("quality", "done", kept=len(documents), dropped=len(drops))
         logger.info("[quality] kept %d dropped %d", len(documents),
                     len(drops))
     else:
@@ -232,6 +244,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                                  for c in cached}
                 return ([_reconstruct(Chunk, c) for c in cached],
                         meta_by_chunk)
+            emit("chunk", "running")
             # chunk each document separately so every chunk maps to its
             # source document exactly; renumber chunk_ids globally
             chunks = []
@@ -267,6 +280,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             save_stage(root, "chunks",
                        [asdict(c) | {"_meta": meta_by_chunk[c.chunk_id]}
                         for c in chunks])
+            emit("chunk", "done", chunks=len(chunks))
             logger.info("[chunks] done: %d chunks from %d documents",
                         len(chunks), len(documents))
             return chunks, meta_by_chunk
@@ -278,6 +292,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                 logger.info("[classify] checkpoint found, skipping")
                 return [_reconstruct(Classification, c) for c in cached]
             figures = [f for doc in documents for f in (doc.images or [])]
+            emit("classify", "running", chunks=len(chunks))
             logger.info("[classify] classifying %d chunks", len(chunks))
             cls = classify_and_rank(
                 chunks, figures, client, workers=4,
@@ -285,16 +300,19 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                 progress=lambda step, total: progress.update(
                     cls_bar, total=total, completed=step))
             save_stage(root, "classifications", [asdict(c) for c in cls])
+            emit("classify", "done", classified=len(cls))
             logger.info("[classify] done: %d classifications", len(cls))
             return cls
 
         @task(name="store")
         def t_store(chunks, cls, meta_by_chunk):
             db = gold_store_path(root)
+            emit("embed", "running")
             logger.info("[store] embedding + writing %s", db)
             store_records(chunks, cls, embedder, db,
                           meta_by_chunk=meta_by_chunk,
                           near_threshold=config.dedup_near_threshold)
+            emit("store", "done", records=len(chunks))
             save_stage(root, "done", {"chunks": len(chunks),
                                       "documents": len(documents)})
             logger.info("[store] done: %d chunks from %d documents",

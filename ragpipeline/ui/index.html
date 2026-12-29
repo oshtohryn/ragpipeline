@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ragpipeline — process view</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #23211d; --muted: #6f6a61;
+    --line: #e4e1da; --accent: #3d6df2; --ok: #2e9e6b; --run: #d97706;
+    --fail: #d4483b; --idle: #b9b4aa;
+    --radius: 12px; --shadow: 0 1px 2px rgba(35,33,29,.06), 0 8px 24px rgba(35,33,29,.05);
+    font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .01em; }
+  #status { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 999px;
+            background: #eceae4; color: var(--muted); }
+  #status.running { background: #fdf1e3; color: var(--run); }
+  main { display: grid; grid-template-columns: minmax(420px, 1.2fr) 1fr; gap: 16px;
+         padding: 16px 20px; align-items: start; }
+  .card { background: var(--panel); border: 1px solid var(--line);
+          border-radius: var(--radius); box-shadow: var(--shadow); }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+             color: var(--muted); margin: 0; padding: 12px 14px 8px; }
+  #dagwrap { padding: 6px; }
+  svg { width: 100%; height: auto; display: block; }
+  .node rect { fill: #eceae4; stroke: var(--line); transition: fill .3s, stroke .3s; }
+  .node text { font-size: 12px; fill: var(--ink); pointer-events: none; }
+  .node .sub { font-size: 9.5px; fill: var(--muted); }
+  .node.running rect { fill: #fdf1e3; stroke: var(--run); }
+  .node.running rect { animation: pulse 1.2s ease-in-out infinite; }
+  .node.done rect { fill: #e7f5ee; stroke: var(--ok); }
+  .node.failed rect { fill: #fbeae8; stroke: var(--fail); }
+  @keyframes pulse { 50% { stroke-width: 3; } }
+  .edge { stroke: var(--idle); stroke-width: 1.4; fill: none; marker-end: url(#arrow); }
+  .edge.cycle { stroke-dasharray: 4 4; stroke: var(--run); }
+  .edge.hot { stroke-width: 2.6; }
+  #right { display: flex; flex-direction: column; gap: 16px; }
+  #logs { height: 220px; overflow-y: auto; padding: 4px 14px 12px;
+          font: 11.5px/1.5 ui-monospace, Consolas, monospace; color: var(--muted); }
+  #logs .err { color: var(--fail); }
+  form#trigger { padding: 0 14px 14px; display: grid; gap: 8px; }
+  form#trigger label { font-size: 12px; display: grid; gap: 3px; }
+  form#trigger .help { font-size: 11px; color: var(--muted); }
+  input, select, button { font: inherit; font-size: 13px; padding: 7px 10px;
+    border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+  button { background: var(--accent); border-color: var(--accent); color: #fff;
+           cursor: pointer; font-weight: 600; }
+  button:hover { filter: brightness(1.07); }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 5px 14px; border-top: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  #stores tbody tr { cursor: pointer; }
+  #stores tbody tr:hover { background: #f4f2ec; }
+  #detail, #askout { padding: 0 14px 14px; font-size: 12px; }
+  #detail pre, #askout pre { white-space: pre-wrap; background: #f4f2ec;
+    border-radius: 8px; padding: 10px; max-height: 200px; overflow-y: auto; }
+  .hit { border-top: 1px solid var(--line); padding: 6px 0; }
+  .hit b { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>ragpipeline · process view</h1>
+  <span id="status">idle — waiting for events</span>
+</header>
+<main>
+  <section class="card" id="dagwrap"><svg id="dag" viewBox="0 0 940 430"></svg></section>
+  <div id="right">
+    <section class="card"><h2>Live log</h2><div id="logs"></div></section>
+    <section class="card"><h2>Trigger a run</h2>
+      <form id="trigger">
+        <label>Command
+          <select id="cmd"></select>
+        </label>
+        <div id="params"></div>
+        <button type="submit">Start</button>
+      </form>
+    </section>
+    <section class="card"><h2>Stores (LanceDB)</h2>
+      <table id="stores"><thead><tr><th>store</th><th>records</th>
+        <th>kinds</th><th>fixes</th></tr></thead><tbody></tbody></table>
+      <div id="detail"></div>
+    </section>
+    <section class="card"><h2>Ask a store (the LLM's view)</h2>
+      <div id="askout" style="padding:0 14px 8px">
+        <input id="askq" placeholder="query…" style="width:70%">
+        <select id="askbook"></select>
+        <button id="askbtn" type="button">Ask</button>
+      </div>
+      <div id="askres"></div>
+    </section>
+  </div>
+</main>
+<script>
+const POS = {                       // fixed coordinates: stable across refreshes
+  fetch: [70, 60], quality: [265, 60], chunk: [460, 60], classify: [655, 60], embed: [830, 60],
+  stt: [70, 190], verify: [265, 190],
+  parse: [70, 320], figures: [265, 320],
+};
+const HELP = {                      // what each trigger parameter is for
+  "ingest-url":   [["url", "page address to fetch and ingest"]],
+  "ingest-file":  [["path", "local .txt/.md/.html file to ingest"]],
+  "ingest-video": [["path", "video file or folder of videos"],
+                   ["whisper_model", "speech-to-text model; empty = config default (large-v3)"]],
+  "ingest-youtube": [["channel", "channel handle, e.g. @w2ae"],
+                     ["max_videos", "cap on how many videos to pull"]],
+  "ingest-stackexchange": [["site", "e.g. electronics.stackexchange.com"],
+                           ["tagged", "tag name to collect questions by"],
+                           ["max", "max questions (default 50)"]],
+  "crawl":        [["url", "seed page for the bounded crawl"],
+                   ["max_pages", "page budget for the crawl"],
+                   ["delay", "seconds between requests"]],
+};
+const svg = document.getElementById("dag");
+const NS = "http://www.w3.org/2000/svg";
+let graph = null;
+
+async function boot() {
+  graph = await (await fetch("/api/graph")).json();
+  drawGraph();
+  const sel = document.getElementById("cmd");
+  for (const cmd of Object.keys(HELP)) sel.add(new Option(cmd, cmd));
+  sel.onchange = renderParams;
+  renderParams();
+  document.getElementById("trigger").onsubmit = startRun;
+  document.getElementById("askbtn").onclick = askStore;
+  loadAnalytics();
+  streamEvents();
+}
+
+function drawGraph() {
+  svg.innerHTML = `<defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4"
+    markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L8,4L0,8z"
+    fill="#b9b4aa"/></marker></defs>`;
+  for (const e of graph.edges) {
+    const [x1, y1] = POS[e.from], [x2, y2] = POS[e.to];
+    let d;
+    if (e.from === e.to) {                       // cycle: arc over the node
+      d = `M ${x1 + 40} ${y1} C ${x1 + 30} ${y1 - 55}, ${x1 + 110} ${y1 - 55}, ${x1 + 90} ${y1}`;
+    } else if (e.from === "verify" || e.from === "figures") {
+      const mx = (x1 + x2) / 2;                  // lane change: smooth S-curve
+      d = `M ${x1 + 65} ${y1 + 22} C ${mx} ${y1 + 22}, ${mx} ${y2 - 22}, ${x2 + 20} ${y2 - 6}`;
+    } else {
+      d = `M ${x1 + 130} ${y1 + 22} L ${x2 + 14} ${y2 + 22}`;
+    }
+    const p = document.createElementNS(NS, "path");
+    p.setAttribute("d", d);
+    p.setAttribute("class", "edge" + (e.cycle ? " cycle" : ""));
+    p.dataset.from = e.from;
+    svg.appendChild(p);
+  }
+  for (const n of graph.nodes) {
+    const [x, y] = POS[n.id];
+    const g = document.createElementNS(NS, "g");
+    g.setAttribute("class", "node");
+    g.dataset.id = n.id;
+    g.innerHTML = `<rect x="${x}" y="${y}" width="130" height="44" rx="10"></rect>
+      <text x="${x + 65}" y="${y + 20}" text-anchor="middle">${n.label}</text>
+      <text class="sub" x="${x + 65}" y="${y + 34}" text-anchor="middle"></text>
+      <title>${n.hint}</title>`;
+    g.onclick = () => showHint(n);
+    svg.appendChild(g);
+  }
+}
+
+function showHint(n) {
+  const det = document.getElementById("detail");
+  det.innerHTML = `<div class="hit"><b>${n.label}</b> — ${n.hint}</div>`;
+}
+
+function streamEvents() {
+  const es = new EventSource("/api/events");
+  const status = document.getElementById("status");
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.kind === "log") {
+      const box = document.getElementById("logs");
+      const line = document.createElement("div");
+      if (ev.level === "ERROR" || ev.level === "WARNING") line.className = "err";
+      line.textContent = `${ev.level}  ${ev.line}`;
+      box.appendChild(line);
+      while (box.childElementCount > 500) box.firstChild.remove();
+      box.scrollTop = box.scrollHeight;
+      return;
+    }
+    if (ev.stage === "run") {
+      status.textContent = ev.state === "start" ? `running: ${ev.cmd}` :
+        `${ev.state}: ${ev.cmd}`;
+      status.className = ev.state === "start" ? "running" : "";
+      return;
+    }
+    const g = svg.querySelector(`.node[data-id="${ev.stage}"]`);
+    if (!g) return;
+    if (ev.state === "running") {
+      g.classList.add("running"); g.classList.remove("done", "failed");
+      status.textContent = `running: ${ev.stage}`;
+      status.className = "running";
+    } else if (ev.state === "done") {
+      g.classList.add("done"); g.classList.remove("running");
+      const detail = Object.entries(ev).filter(([k]) => k !== "id" && k !== "stage" && k !== "state")
+        .map(([k, v]) => `${k}=${v}`).join(" ");
+      g.querySelector(".sub").textContent = detail;
+      status.textContent = `idle — ${ev.stage} done`;
+      status.className = "";
+    } else if (ev.state === "failed") {
+      g.classList.add("failed"); g.classList.remove("running");
+    }
+    // light the edge leaving a finished stage
+    const edge = svg.querySelector(`.edge[data-from="${ev.stage}"]`);
+    if (edge && ev.state === "done") {
+      edge.classList.add("hot");
+      setTimeout(() => edge.classList.remove("hot"), 1600);
+    }
+  };
+}
+
+function renderParams() {
+  const cmd = document.getElementById("cmd").value;
+  const box = document.getElementById("params");
+  box.innerHTML = "";
+  for (const [name, help] of HELP[cmd] || []) {
+    const lab = document.createElement("label");
+    lab.innerHTML = `${name}<input name="${name}" placeholder="${help}">
+      <span class="help">${help}</span>`;
+    box.appendChild(lab);
+  }
+}
+
+async function startRun(e) {
+  e.preventDefault();
+  const cmd = document.getElementById("cmd").value;
+  const params = {};
+  document.querySelectorAll("#params input").forEach(i => { if (i.value) params[i.name] = i.value; });
+  const r = await fetch("/api/trigger", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({cmd, params})});
+  const j = await r.json();
+  if (!j.started) alert(j.error || "trigger failed");
+}
+
+async function loadAnalytics() {
+  const j = await (await fetch("/api/analytics")).json();
+  const tb = document.querySelector("#stores tbody");
+  tb.innerHTML = "";
+  const bookSel = document.getElementById("askbook");
+  bookSel.innerHTML = "";
+  for (const s of j.stores) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${s.slug}</td><td>${s.records}</td>
+      <td>${Object.entries(s.kinds).map(([k, v]) => `${k}:${v}`).join(", ")}</td>
+      <td>${s.fixes}</td>`;
+    tr.onclick = () => showStore(s.slug);
+    tb.appendChild(tr);
+    bookSel.add(new Option(s.slug, s.slug));
+  }
+}
+
+async function showStore(slug) {
+  const j = await (await fetch(`/api/store/${slug}`)).json();
+  const det = document.getElementById("detail");
+  det.innerHTML = j.records.map(r =>
+    `<div class="hit"><b>${r.chunk_id}</b> · ${r.kind || "?"} · src=${r.source || "?"}${
+      r.fixes_count ? ` · fixes=${r.fixes_count}` : ""}<pre>${(r.text || "").slice(0, 300)}</pre></div>`
+  ).join("") || "<div class='hit'>no records</div>";
+}
+
+async function askStore() {
+  const q = document.getElementById("askq").value;
+  const book = document.getElementById("askbook").value;
+  const j = await (await fetch(`/api/ask?q=${encodeURIComponent(q)}&book=${book}`)).json();
+  const out = document.getElementById("askres");
+  out.innerHTML = j.hits.map(h =>
+    `<div class="hit"><b>${h.chunk_id}</b> · ${h.kind}<pre>${h.text}</pre></div>`).join("") +
+    `<div class="hit"><b>context the LLM receives</b><pre>${j.context.slice(0, 800)}</pre></div>`;
+}
+
+boot();
+</script>
+</body>
+</html>
