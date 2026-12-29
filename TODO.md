@@ -101,3 +101,9 @@ Design doc: `docs/superpowers/specs/2026-12-29-process-ui-design.md`.
 - **Bilingual answers**: `/api/ask` asks the local LLM once for
   `{uk, en}`; both render under the answer box; llama-server outage
   degrades to context-only (`answer: null`).
+- **Finish node**: terminal DAG node after `ai`. `/api/ask` publishes
+  `finish running` ("waiting for LLM answer…") before the LLM call and
+  `finish done` (blocks=N) with the response, so the node breathes exactly
+  while the answer is in flight and completes when it reaches the ask box;
+  the `ai→finish` edge lights with the rendered answer. Test:
+  `test_ask_finishes_run_on_llm_answer`. Suite: 280 passed.
