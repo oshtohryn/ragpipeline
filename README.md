@@ -124,12 +124,21 @@ Design choices worth stealing:
 ## Setup
 
 ```bash
-uv sync --extra dev --native-tls   # creates .venv from uv.lock
+uv sync --extra dev        # creates .venv from uv.lock
 ```
 
-> `--native-tls` is needed on this machine because the Anaconda
-> `SSL_CERT_FILE` env var points at a missing file. If yours is fine,
-> plain `uv sync --extra dev` works.
+> Run uv commands **without conda activated**. Conda's activation sets
+> `SSL_CERT_FILE` to `$CONDA_PREFIX/ssl/cacert.pem`, but conda keeps the
+> bundle under `Library/ssl/`, so uv warns "Invalid SSL_CERT_FILE".
+> (`--native-tls` is deprecated; use `--system-certs` if you need it.)
+
+Every command below runs through the project venv — prefix with
+`uv run` (or call `.venv/Scripts/python` directly). Bare `python` under a
+conda prompt is conda's interpreter and lacks the project deps:
+
+```bash
+uv run python -m ragpipeline ui --port 8400
+```
 
 Or with plain pip:
 
@@ -549,7 +558,7 @@ stores where recall is already 0.875–1.0 at k=8.
 ## Tests & repo hygiene
 
 ```bash
-.venv/Scripts/python -m pytest -q           # 264 tests, no network/LLM needed
+.venv/Scripts/python -m pytest -q           # 273 tests, no network/LLM needed
 ```
 
 Tests use fake HTTP transports and fake embedders throughout — the
@@ -583,7 +592,7 @@ topics/                 topic manifests (rf-engineer.yaml)
 evals/                  seeded question files (3 stores)
 scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
 docs/                   design doc, plan, architecture-diagram.html
-tests/                  264 tests
+tests/                  273 tests
 docs/superpowers/       design doc + implementation plan
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```

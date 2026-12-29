@@ -69,6 +69,13 @@ Design doc: `docs/superpowers/specs/2026-12-29-process-ui-design.md`.
 - Test suite: **273 passed** (264 + 4 events + 5 server). Run
   `.venv/Scripts/python -m pytest -q`; after dependency changes
   `uv sync --extra dev`.
+- **uv workflow, not conda**: run `uv sync --extra dev` and
+  `uv run python -m ragpipeline …` with conda *not* activated. Conda's
+  activation sets `SSL_CERT_FILE` to `$CONDA_PREFIX/ssl/cacert.pem` while
+  the bundle lives under `Library/ssl/`, so uv warns "Invalid
+  SSL_CERT_FILE"; and bare `python` under a conda prompt is conda's
+  interpreter, which lacks the project deps (the ModuleNotFoundError for
+  lancedb/yaml). `--native-tls` is deprecated — use `--system-certs`.
 - RAM budget still matters on this box: llama-server holds ~21 GB; free was
   ~5 GB. large-v3 fits but leaves little headroom — `small`/`medium` via
   `--whisper-model` when something else needs memory.
