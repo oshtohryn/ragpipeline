@@ -252,6 +252,9 @@ python -m ragpipeline ingest-video ~/videos/talks --whisper-model medium
 
 # a local .txt / .md / .html file (exempt from web quality filters)
 python -m ragpipeline ingest-file notes.md
+
+# process-visibility UI: live DAG, logs, analytics, run trigger
+python -m ragpipeline ui --port 8400
 ```
 
 Notes from the field:
@@ -262,6 +265,26 @@ Notes from the field:
 - **YouTube**: videos without transcripts are skipped with a warning;
   transcript chunks are time-windowed with `[{mm:ss}] {title}`
   headings so answers can cite a moment in the video.
+
+## Process UI
+
+`python -m ragpipeline ui [--port 8400]` serves one vanilla-JS page over a
+FastAPI server:
+
+- **Live DAG** — every stage node lights up as its bus event fires; the
+  verify re-proof cycle is drawn as a dashed self-loop that pulses on each
+  pass. Checkpoint-skipped stages report `cached=true` instead of looking
+  idle, so "what is left" is always honest.
+- **Log pane** — pipeline and prefect log records mirrored over SSE.
+- **Trigger form** — start any fetch command from the browser; every
+  parameter picker carries its own explanation, and the store table shows
+  per-source metrics (record counts, kind histograms, fixes totals).
+- **LanceDB explorer** — click a store row for sample records; the *Ask*
+  panel shows what an LLM would actually receive: query → hybrid search →
+  formatted context.
+
+Events stream over Server-Sent Events with `Last-Event-ID` resume, so a
+reloaded tab replays the ring buffer instead of missing the run.
 
 ## Topics: one manifest, many sources
 

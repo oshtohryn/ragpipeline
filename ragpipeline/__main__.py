@@ -197,9 +197,12 @@ def cmd_ui(args):
 
     from ragpipeline.events import BusLogHandler, bus
     from ragpipeline.server import create_app
-    root = logging.getLogger()
-    if not any(isinstance(h, BusLogHandler) for h in root.handlers):
-        root.addHandler(BusLogHandler(bus))
+    # setup_logging sets propagate=False on the pipeline logger, so a root
+    # handler would see nothing: attach the mirror where records live.
+    for name in ("ragpipeline", "prefect"):
+        lg = logging.getLogger(name)
+        if not any(isinstance(h, BusLogHandler) for h in lg.handlers):
+            lg.addHandler(BusLogHandler(bus))
     import uvicorn
     print(f"process UI on http://127.0.0.1:{args.port}")
     uvicorn.run(create_app(), host="127.0.0.1", port=args.port,

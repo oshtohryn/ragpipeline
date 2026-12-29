@@ -123,7 +123,11 @@ def create_app(bus=None, data_dir=None):
 
     @app.get("/api/analytics")
     def analytics():
-        root = Path(data_dir) if data_dir else None
+        root_dir = data_dir
+        if root_dir is None:
+            from ragpipeline.config import load_config
+            root_dir = load_config("config.yaml").data_dir
+        root = Path(root_dir)
         stores = []
         if root and root.is_dir():
             for child in sorted(root.iterdir()):
@@ -147,7 +151,7 @@ def create_app(bus=None, data_dir=None):
     def store(slug: str, limit: int = 5):
         import lancedb
         from ragpipeline.config import load_config
-        cfg = load_config(None)
+        cfg = load_config("config.yaml")
         db = gold_store_path(Path(cfg.data_dir) / slug)
         if not (Path(cfg.data_dir) / slug / "gold" / "store.lance").exists():
             return {"slug": slug, "records": []}
@@ -164,7 +168,7 @@ def create_app(bus=None, data_dir=None):
         """Query → hybrid search → formatted context: the LLM's view."""
         from ragpipeline.config import load_config
         from ragpipeline.store import build_embedder, format_context
-        cfg = load_config(None)
+        cfg = load_config("config.yaml")
         embedder = build_embedder(cfg.embed_model, cfg.embed_url,
                                   cfg.embed_dim, cfg.embed_batch_size)
         slug = book or _first_store(cfg.data_dir)

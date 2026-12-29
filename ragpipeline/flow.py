@@ -107,6 +107,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
         def t_parse():
             cached = load_stage(root, "parse")
             if cached is not None:
+                emit("parse", "done", cached=True)
                 logger.info("[parse] checkpoint found, skipping")
                 return [_reconstruct(Page, c) for c in cached]
             emit("parse", "running", source=pdf_path.name)
@@ -124,6 +125,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
         def t_figures(pages):
             cached = load_stage(root, "figures")
             if cached is not None:
+                emit("figures", "done", cached=True)
                 logger.info("[figures] checkpoint found, skipping")
                 return [_reconstruct(Figure, c) for c in cached]
             emit("figures", "running")
@@ -141,6 +143,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
         def t_chunks(pages):
             cached = load_stage(root, "chunks")
             if cached is not None:
+                emit("chunk", "done", cached=True)
                 logger.info("[chunks] checkpoint found, skipping")
                 return [_reconstruct(Chunk, c) for c in cached]
             emit("chunk", "running")
@@ -155,6 +158,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
         def t_classify(chunks, figures):
             cached = load_stage(root, "classifications")
             if cached is not None:
+                emit("classify", "done", cached=True)
                 logger.info("[classify] checkpoint found, skipping")
                 return [_reconstruct(Classification, c) for c in cached]
             emit("classify", "running", chunks=len(chunks))
@@ -176,6 +180,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             emit("embed", "running")
             logger.info("[store] embedding + writing %s", db)
             store_records(chunks, cls, embedder, db, figures=figures)
+            emit("embed", "done", vectors=len(chunks))
             emit("store", "done", records=len(chunks))
             save_stage(root, "done", {"chunks": len(chunks),
                                       "figures": len(figures)})
@@ -237,6 +242,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
         def t_chunks():
             cached = load_stage(root, "chunks")
             if cached is not None:
+                emit("chunk", "done", cached=True)
                 logger.info("[chunks] checkpoint found, skipping")
                 # _meta is bookkeeping stored alongside chunks; strip it
                 # before reconstructing Chunk objects
@@ -289,6 +295,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
         def t_classify(chunks):
             cached = load_stage(root, "classifications")
             if cached is not None:
+                emit("classify", "done", cached=True)
                 logger.info("[classify] checkpoint found, skipping")
                 return [_reconstruct(Classification, c) for c in cached]
             figures = [f for doc in documents for f in (doc.images or [])]
@@ -312,6 +319,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             store_records(chunks, cls, embedder, db,
                           meta_by_chunk=meta_by_chunk,
                           near_threshold=config.dedup_near_threshold)
+            emit("embed", "done", vectors=len(chunks))
             emit("store", "done", records=len(chunks))
             save_stage(root, "done", {"chunks": len(chunks),
                                       "documents": len(documents)})
