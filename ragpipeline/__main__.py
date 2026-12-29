@@ -7,6 +7,7 @@ Every command:
 - shows progress (rich bars in flows, tqdm in fetch loops)
 """
 import argparse
+import json
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -144,18 +145,38 @@ def cmd_ingest_youtube(args):
         else:
             slug = f"yt-{slugify(first)}"
     root = ensure_layout(Path(cfg.data_dir) / slug)
-    emit("fetch", "running", kind="youtube transcripts",
+    stt_model = cfg.whisper_model if getattr(args, "stt", False) else None
+    emit("fetch", "running",
+         kind="youtube audio+stt" if stt_model else "youtube transcripts",
          targets=(args.urls or []) + ([args.channel] if args.channel else []))
+    # fetch/stt done events come from the fetcher itself, per video and in
+    # order: download finishes (fetch done) before whisper starts (stt)
     docs = fetch_youtube(targets=args.urls, channel=args.channel,
                          max_videos=args.max_videos, bronze_root=root,
-                         source=slug)
-    emit("fetch", "done", docs=len(docs))
+                         source=slug, stt_model=stt_model)
     if not docs:
         logger.warning("youtube fetch returned no transcripts")
         print("no transcripts fetched")
         return False
+    if stt_model:
+        from ragpipeline.llm import LLMClient
+        _verify_docs(docs, LLMClient(cfg))
     run_source(docs, cfg, Path(cfg.data_dir), slug, embedder=embedder)
     return True
+
+
+def _verify_docs(docs, client) -> int:
+    """LLM proofread pass per document; returns total corrections."""
+    from ragpipeline.stages.verify import verify_transcript
+    total = 0
+    for doc in docs:
+        emit("verify", "running")
+        text, fixes = verify_transcript(doc.text, client)
+        emit("verify", "done", fixes=fixes)
+        doc.text = text
+        doc.fixes_count = fixes
+        total += fixes
+    return total
 
 
 VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov")
@@ -171,7 +192,6 @@ def cmd_ingest_video(args):
     from ragpipeline.fetchers.video import fetch_video
     from ragpipeline.flow import run_source
     from ragpipeline.llm import LLMClient
-    from ragpipeline.stages.verify import verify_transcript
     from ragpipeline.utils import slugify
     cfg = load_config(args.config)
     embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim,
@@ -184,22 +204,27 @@ def cmd_ingest_video(args):
     else:
         videos = [root_path]
     model = args.whisper_model or cfg.whisper_model
+    fetched: list[tuple[str, object]] = []
     for v in videos:
         slug = f"vid-{slugify(v.stem)}"
         emit("fetch", "running", kind="video+stt", file=v.name,
              model=model)
-        emit("stt", "running", file=v.name, model=model)
+        # local file: the load is instant; whisper then transcribes and
+        # emits its own stt running/done inside fetch_video
+        emit("fetch", "done", file=v.name)
         doc = fetch_video(v, slug, model=model)
-        emit("fetch", "done", file=v.name, chars=len(doc.text))
-        emit("stt", "done", file=v.name, chars=len(doc.text))
-        emit("verify", "running")
-        text, fixes = verify_transcript(doc.text, client)
-        emit("verify", "done", fixes=fixes)
-        doc.text = text
-        doc.fixes_count = fixes
-        if not text.strip():
-            logger.warning("no speech in %s", v.name)
-            print(f"{v.name}: empty transcript, skipped")
+        # bronze keeps the raw whisper output: pre-verify original text
+        from ragpipeline.medallion import bronze_path
+        bronze_path(ensure_layout(Path(cfg.data_dir) / slug),
+                    "transcripts", v.stem,
+                    json.dumps({"file": v.name, "model": model,
+                                "text": doc.text}, ensure_ascii=False))
+        fetched.append((slug, doc))
+    _verify_docs([d for _, d in fetched], client)
+    for slug, doc in fetched:
+        if not doc.text.strip():
+            logger.warning("no speech in %s", slug)
+            print(f"{slug}: empty transcript, skipped")
             continue
         run_source([doc], cfg, Path(cfg.data_dir), slug,
                    embedder=embedder)
@@ -401,8 +426,15 @@ def main(argv=None):
 
     from ragpipeline import events as _events
     if os.environ.get("RAGPIPELINE_EVENTS_STDOUT") == "1":
-        # running as a child of the UI server: events go back over stdout
+        # running as a child of the UI server: events go back over stdout,
+        # and log records mirror into the bus so the UI log pane sees them
         _events.STDOUT_MODE = True
+        import logging
+        from ragpipeline.events import BusLogHandler, bus as _bus
+        for name in ("ragpipeline", "prefect"):
+            lg = logging.getLogger(name)
+            if not any(isinstance(h, BusLogHandler) for h in lg.handlers):
+                lg.addHandler(BusLogHandler(_bus))
     # Windows consoles default to cp1252; summaries/text can contain
     # any unicode (Ω, –, emoji) — print as UTF-8 everywhere.
     for stream in (sys.stdout, sys.stderr):
@@ -456,6 +488,9 @@ def main(argv=None):
     py.add_argument("--channel", help="channel handle, e.g. @w2ae")
     py.add_argument("--max-videos", type=int, default=10,
                     dest="max_videos")
+    py.add_argument("--stt", action="store_true",
+                    help="download audio and transcribe with whisper "
+                         "instead of reading captions")
     py.add_argument("--config", default="config.yaml")
     py.set_defaults(func=cmd_ingest_youtube)
 

@@ -142,3 +142,16 @@ def test_crawl_site_expands_sitemap_index():
         "https-site-example-p1", "https-site-example-p2"}
 
 
+
+
+def test_fetch_youtube_stt_path():
+    """With stt_model set, segments come from whisper over downloaded
+    audio instead of captions — the injectable keeps tests offline."""
+    from ragpipeline.fetchers.youtube import fetch_youtube
+    from ragpipeline.models import VideoMeta
+
+    meta = VideoMeta(video_id="abc", title="t", url="https://youtu.be/abc")
+    docs = fetch_youtube(targets=["x"], lister=lambda t, m: [meta],
+                         stt_model="small",
+                         stt=lambda url, model: [(0, "привіт")])
+    assert "[00:00] привіт" in docs[0].text

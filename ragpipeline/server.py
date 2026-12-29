@@ -58,19 +58,22 @@ GRAPH = {
     ],
     "edges": [
         {"from": "start", "to": "fetch"},
-        {"from": "start", "to": "stt"},
-        {"from": "start", "to": "parse"},
-        {"from": "store", "to": "ai"},
+        # fetch branches on what the source needs before chunking:
+        # audio/video → whisper; PDF book → parse+figures; web pages and
+        # youtube captions arrive ready for the quality gate
+        {"from": "fetch", "to": "stt"},
+        {"from": "fetch", "to": "parse"},
         {"from": "fetch", "to": "quality"},
         {"from": "stt", "to": "verify"},
         {"from": "verify", "to": "verify", "cycle": True},
-        {"from": "verify", "to": "chunk"},
-        {"from": "quality", "to": "chunk"},
+        {"from": "verify", "to": "quality"},
         {"from": "parse", "to": "figures"},
         {"from": "figures", "to": "chunk"},
+        {"from": "quality", "to": "chunk"},
         {"from": "chunk", "to": "classify"},
         {"from": "classify", "to": "embed"},
         {"from": "embed", "to": "store"},
+        {"from": "store", "to": "ai"},
     ],
 }
 
@@ -81,7 +84,8 @@ TRIGGER_PARAMS = {
     "ingest-video": {"positional": [], "flags": {
         "path": "--path", "whisper_model": "--whisper-model"}},
     "ingest-youtube": {"positional": ["urls"], "flags": {
-        "channel": "--channel", "max_videos": "--max-videos"}},
+        "channel": "--channel", "max_videos": "--max-videos",
+        "stt": "--stt"}},
     "ingest-stackexchange": {"positional": [], "flags": {
         "site": "--site", "tagged": "--tagged", "max": "--max"}},
     "crawl": {"positional": ["url"], "flags": {
@@ -206,8 +210,38 @@ def create_app(bus=None, data_dir=None):
         hits = [{"chunk_id": r.chunk_id, "kind": r.kind,
                  "text": r.text[:400]}
                 for r in recs]
+        context = format_context(recs)
+        # answer in both languages: the question's language first, English
+        # as the translation. Retrieval alone is cross-lingual (bge-m3),
+        # but the stored chunks are not — this closes that gap.
+        answer = None
+        try:
+            from ragpipeline.llm import LLMClient
+            answer = LLMClient(cfg).chat_json(
+                "Answer the question from CONTEXT only. Reply JSON "
+                '{"uk": "<answer in Ukrainian>", '
+                '"en": "<the same answer in English>"}',
+                f"CONTEXT:\n{context}\n\nQUESTION: {q}", max_tokens=500)
+        except Exception:
+            answer = None   # llama-server down must not sink the ask
         return {"query": q, "store": slug, "hits": hits,
-                "context": format_context(recs)}
+                "context": context, "answer": answer}
+
+    @app.get("/api/store/{slug}/raw")
+    def store_raw(slug: str):
+        """Original fetched documents (bronze layer): pre-chunk, and for
+        video sources pre-verify — what the source actually said."""
+        from ragpipeline.config import load_config
+        root = Path(data_dir or load_config("config.yaml").data_dir) \
+            / slug / "bronze"
+        out = []
+        if root.is_dir():
+            for p in sorted(root.rglob("*")):
+                if p.is_file():
+                    text = p.read_text(encoding="utf-8", errors="replace")
+                    out.append({"path": str(p.relative_to(root)),
+                                "chars": len(text), "text": text[:4000]})
+        return {"slug": slug, "raw": out}
 
     @app.post("/api/trigger")
     def trigger(payload: dict):
@@ -224,8 +258,14 @@ def create_app(bus=None, data_dir=None):
             # youtube takes many URLs at once: split on whitespace/commas
             argv += val.replace(",", " ").split() if name == "urls" else [val]
         for name, flag in spec["flags"].items():
-            if params.get(name) not in (None, ""):
-                argv += [flag, str(params[name])]
+            val = params.get(name)
+            if val in (None, ""):
+                continue
+            # boolean flags (--stt) take no value: 1/true/yes means on
+            if str(val).strip().lower() in ("1", "true", "yes"):
+                argv.append(flag)
+            else:
+                argv += [flag, str(val)]
         # Child process, not a thread: models (embedder, whisper) load in
         # the child and are reclaimed when it exits — a long-lived server
         # must not accumulate them run after run, and an OOM kills the
@@ -234,7 +274,9 @@ def create_app(bus=None, data_dir=None):
         import subprocess
         import sys
 
-        env = {**os.environ, "RAGPIPELINE_EVENTS_STDOUT": "1"}
+        env = {**os.environ, "RAGPIPELINE_EVENTS_STDOUT": "1",
+               # a hung hub revision check must not freeze a run silently
+               "HF_HUB_ETAG_TIMEOUT": "10"}
         proc = subprocess.Popen([sys.executable, "-m", "ragpipeline", *argv],
                                 stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT,

@@ -44,3 +44,21 @@ def test_log_handler_mirrors_records_into_bus():
     ev = q.get_nowait()
     assert ev["kind"] == "log"
     assert "hello from a stage" in ev["line"]
+
+
+def test_done_events_carry_real_elapsed():
+    """The bus stamps `secs` on done events: a tab that reloads mid-run
+    misses the running event and must not report 'done · 0s'."""
+    import time
+
+    from ragpipeline.events import EventBus
+    bus = EventBus()
+    bus.publish({"stage": "stt", "state": "running"})
+    time.sleep(0.05)
+    bus.publish({"stage": "stt", "state": "done", "chars": 3})
+    done = [e for e in bus.replay(0) if e["state"] == "done"][0]
+    assert done["secs"] >= 0 and done["chars"] == 3
+    # a cached stage never emits running: honest 0s, no KeyError
+    bus.publish({"stage": "chunk", "state": "done", "cached": True})
+    cached = [e for e in bus.replay(0) if e["stage"] == "chunk"][0]
+    assert cached["secs"] == 0

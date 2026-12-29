@@ -23,7 +23,7 @@ _DEFAULTS = {
     "file": {},
     "stackexchange": {"max": 50, "min_score": 0, "min_answer_score": 0,
                       "delay": 1.0},
-    "youtube": {"urls": [], "channel": "", "max_videos": 10},
+    "youtube": {"urls": [], "channel": "", "max_videos": 10, "stt": False},
     "video": {"path": "", "whisper_model": ""},
     "book": {},
 }

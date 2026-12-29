@@ -140,6 +140,18 @@
   #recdetail .grid { display: grid; grid-template-columns: max-content 1fr;
                      gap: 2px 10px; font: 11.5px var(--mono); margin-bottom: 8px; }
   #recdetail .grid b { color: var(--muted); font-weight: 400; }
+  #legend { font: 11.5px/1.7 var(--mono); color: var(--muted); margin-top: 10px; }
+  #legend b { color: var(--ink); }
+  #rawbox details { margin-top: 8px; background: var(--bg); border: 1px solid var(--line);
+                    border-radius: 10px; padding: 6px 10px; }
+  #rawbox summary { cursor: pointer; font: 11.5px var(--mono); color: var(--muted); }
+  #rawbox pre { margin: 6px 0 0; max-height: 200px; overflow-y: auto;
+                white-space: pre-wrap; font: 11.5px var(--mono); }
+  #askans .ansblock { margin-top: 8px; background: var(--bg); border: 1px solid var(--line);
+                      border-radius: 10px; padding: 8px 10px; }
+  #askans .ansblock b { font: 11px var(--mono); color: var(--muted); display: block;
+                        margin-bottom: 4px; }
+  #askans p { margin: 0; font-size: 12.5px; line-height: 1.5; }
   #recdetail pre { margin: 0; max-height: 160px; overflow-y: auto; white-space: pre-wrap;
                    font: 11.5px/1.55 var(--mono); color: var(--ink); }
   #askres { font: 11.5px/1.55 var(--mono); color: var(--muted); max-height: 200px;
@@ -157,6 +169,26 @@
       <h2>Pipeline DAG — nodes breathe green while running, edges flow</h2>
       <div id="runinfo" class="sub" style="margin-bottom:6px"></div>
       <svg id="dag" role="img" aria-label="pipeline graph"></svg>
+      <div id="legend">
+        <b>what runs after what:</b><br>
+        web page / youtube captions / stackexchange / file →
+        fetch → quality gate → chunk → classify → embed → store<br>
+        video file or youtube --stt →
+        fetch → speech-to-text → proofread verify → quality gate → …<br>
+        PDF book → fetch → parse PDF → extract figures → chunk → …
+      </div>
+    </section>
+    <section class="card">
+      <h2>Ask a store (what an LLM receives)</h2>
+      <select id="askbook" style="width:100%"></select>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="askq" placeholder="query…" style="flex:1">
+        <button id="askbtn">Ask</button>
+        <button id="refreshbtn" class="ghost" title="reload store list and ask dropdown"
+                >↻ stores</button>
+      </div>
+      <div id="askres"></div>
+      <div id="askans"></div>
     </section>
     <section class="card">
       <h2>Live logs &amp; progress</h2>
@@ -179,28 +211,21 @@
       <div id="storeframe">
         <div class="layers" id="layers"></div>
         <div id="recs"></div>
+        <div id="rawbox"></div>
         <div id="recdetail"></div>
       </div>
-    </section>
-    <section class="card">
-      <h2>Ask a store (what an LLM receives)</h2>
-      <select id="askbook" style="width:100%"></select>
-      <div style="display:flex;gap:8px;margin-top:8px">
-        <input id="askq" placeholder="query…" style="flex:1">
-        <button id="askbtn">Ask</button>
-        <button id="refreshbtn" class="ghost" title="reload store list and ask dropdown"
-                >↻ stores</button>
-      </div>
-      <div id="askres"></div>
     </section>
   </div>
 </main>
 <script>
 const POS = {   // fixed coordinates: stable across refreshes
-  start: [-180, 170],
-  fetch: [40, 40], quality: [250, 40], chunk: [460, 40], classify: [670, 40], embed: [670, 170],
-  stt: [40, 170], verify: [250, 170], store: [460, 170], ai: [460, 300],
-  parse: [40, 300], figures: [250, 300],
+  // start → fetch, then fetch branches on what the source needs:
+  // stt/verify (top), quality gate (middle), parse/figures (bottom)
+  start: [-200, 170], fetch: [0, 170],
+  stt: [200, 50], verify: [360, 50],
+  parse: [200, 290], figures: [360, 290],
+  quality: [540, 170], chunk: [700, 170], classify: [860, 170],
+  embed: [1020, 170], store: [1020, 300], ai: [1020, 430],
 };
 const NW = 176, NH = 56;   // node size
 const HELP = {              // what each trigger parameter is for
@@ -210,7 +235,8 @@ const HELP = {              // what each trigger parameter is for
                    ["whisper_model", "speech-to-text model; empty = config default (large-v3)"]],
   "ingest-youtube": [["urls", "direct video URLs and/or @channel handle — space or comma separated"],
                      ["channel", "channel handle, e.g. @w2ae"],
-                     ["max_videos", "cap on how many videos to pull"]],
+                     ["max_videos", "cap on how many videos to pull"],
+                     ["stt", "1 = download the audio and transcribe with whisper instead of reading captions (slower; use when captions are missing or wrong)"]],
   "ingest-stackexchange": [["site", "e.g. electronics.stackexchange.com"],
                            ["tagged", "tag name to collect questions by"],
                            ["max", "max questions (default 50)"]],
@@ -228,13 +254,14 @@ function el(tag, attrs) {
   return e;
 }
 // which nodes a command actually exercises; the rest dim as off-path
+let RUNPATH = null;   // stage chain of the running run; edges off it stay dim
 const PATHS = {
   "ingest-youtube": ["fetch", "quality", "chunk", "classify", "embed", "store"],
   "ingest-url": ["fetch", "quality", "chunk", "classify", "embed", "store"],
   "ingest-file": ["fetch", "quality", "chunk", "classify", "embed", "store"],
   "ingest-stackexchange": ["fetch", "quality", "chunk", "classify", "embed", "store"],
   "crawl": ["fetch", "quality", "chunk", "classify", "embed", "store"],
-  "ingest": ["parse", "figures", "chunk", "classify", "embed", "store"],
+  "ingest": ["fetch", "parse", "figures", "chunk", "classify", "embed", "store"],
   "ingest-video": ["stt", "verify", "fetch", "quality", "chunk",
                    "classify", "embed", "store"],
 };
@@ -244,19 +271,32 @@ function markRunPath(cmd, params) {
   const shown = Object.entries(p).filter(([k]) => k !== "cmd")
     .map(([k, v]) => `${k}=${String(v).slice(0, 40)}`).join(" · ");
   $("runinfo").textContent = `run: ${cmd}${shown ? " · " + shown : ""}`;
-  const path = PATHS[cmd];
-  // the start node carries the run's params; its branch edge lights up
+  let path = PATHS[cmd];
+  // --stt turns a youtube run into an audio+whisper run: the DAG must
+  // light the stt/verify branch, not the captions branch
+  if (cmd === "ingest-youtube" && p.stt)
+    path = ["fetch", "stt", "verify", "quality", "chunk", "classify",
+            "embed", "store"];
+  RUNPATH = path;
+  // the start node carries the run's params
   const st = nodeG("start");
   if (st) {
     st.querySelector("text.s").textContent =
       cmd + (shown ? " · " + shown.slice(0, 46) : "");
     st.classList.add("done");
   }
-  for (const to of ["fetch", "stt", "parse"]) {
-    const edge = document.querySelector(`.edge[data-from="start"][data-to="${to}"]`);
-    if (!edge) continue;
-    edge.classList.toggle("traversed", !!path && path[0] === to);
-    edge.classList.toggle("dimmed", !!path && path[0] !== to);
+  // light the entry edge, then this run's branch out of its first stage;
+  // sibling branches stay dimmed so "what runs after what" reads off the graph
+  const litEdge = (from, to) => {
+    const e = document.querySelector(
+      `.edge[data-from="${from}"][data-to="${to}"]`);
+    if (e) { e.classList.add("traversed"); e.classList.remove("dimmed"); }
+  };
+  litEdge("start", path[0]);
+  for (const e of document.querySelectorAll(`.edge[data-from="${path[0]}"]`)) {
+    const on = e.getAttribute("data-to") === path[1];
+    e.classList.toggle("traversed", on);
+    e.classList.toggle("dimmed", !on);
   }
   for (const g of document.querySelectorAll("#dag .node")) {
     // start carries the run; ai answers asks — neither is a pipeline stage
@@ -349,7 +389,8 @@ function tickProgress() {
     const secs = Math.round((now - st.start) / 1000);
     if (st.finished) {
       row.classList.add("done");
-      row.querySelector(".lbl").textContent = `${stage} done · ${st.elapsed}s`;
+      row.querySelector(".lbl").textContent =
+        `${stage} done · ${st.elapsed}s${st.bits || ""}`;
       row.querySelector(".bar i").style.width = "100%";
     } else if (st.total && st.done) {
       const pct = Math.min(100, Math.round(st.done / st.total * 100));
@@ -388,8 +429,11 @@ function handleEvent(ev) {
   }
   const g = nodeG(ev.stage);
   if (ev.state === "progress") {
-    progState[ev.stage] = Object.assign(progState[ev.stage] || {},
-      {done: ev.done, total: ev.total});
+    // a reload mid-run replays progress without the running event:
+    // seed start so elapsed/eta never render as NaN
+    const st = progState[ev.stage] ||
+      (progState[ev.stage] = {start: Date.now()});
+    Object.assign(st, {done: ev.done, total: ev.total});
     tickProgress();
     return;
   }
@@ -403,19 +447,29 @@ function handleEvent(ev) {
   } else if (ev.state === "done") {
     g.classList.remove("running", "failed");
     g.classList.add("done");
+    const idx = RUNPATH ? RUNPATH.indexOf(ev.stage) : -1;
     for (const e of edgesFrom(ev.stage)) {
       e.classList.remove("flowing");
-      e.classList.add("traversed");
+      // light only the edge this run actually takes next: a stage that
+      // completes must not light sibling branches it never used
+      const to = e.getAttribute("data-to");
+      if (!RUNPATH || (idx >= 0 && RUNPATH[idx + 1] === to) || to === "ai")
+        e.classList.add("traversed");
     }
-    const st = progState[ev.stage];
-    if (st) {
-      st.finished = true;
-      st.elapsed = Math.round((Date.now() - st.start) / 1000);  // freeze, don't keep counting
-      st.done = st.total || 1;
-      tickProgress();
-    }
-    const bits = Object.entries(ev).filter(([k]) => k !== "stage" && k !== "state")
+    // the event carries its own duration (bus stamps it), so a tab that
+    // reloaded mid-run still shows honest timings instead of 0s
+    let st = progState[ev.stage];
+    if (!st) st = progState[ev.stage] = {start: Date.now()};
+    const secs = ev.secs != null ? ev.secs
+      : Math.round((Date.now() - st.start) / 1000);
+    const bits = Object.entries(ev)
+      .filter(([k]) => k !== "stage" && k !== "state" && k !== "secs")
       .map(([k, v]) => `${k}=${v}`);
+    st.finished = true;
+    st.elapsed = secs;                       // freeze, don't keep counting
+    st.bits = bits.length ? " · " + bits.join(" · ") : "";
+    st.done = st.total || 1;
+    tickProgress();
     setSub(ev.stage, bits.join(" · ") || "done");
   } else if (ev.state === "failed") {
     g.classList.remove("running");
@@ -462,6 +516,22 @@ $("trigger").onclick = () => {
 
 /* ---- stores explorer + medallion frame ---- */
 function loadStore(slug) {
+  // original fetched documents (bronze): what the source actually said,
+  // before chunking and before the verify pass rewrote anything
+  fetch(`/api/store/${encodeURIComponent(slug)}/raw`).then(r => r.json()).then(j => {
+    const box = $("rawbox");
+    box.innerHTML = "";
+    for (const d of j.raw || []) {
+      const det = document.createElement("details");
+      const sm = document.createElement("summary");
+      sm.textContent = `original: ${d.path} · ${d.chars} chars`;
+      det.appendChild(sm);
+      const pre = document.createElement("pre");
+      pre.textContent = d.text;
+      det.appendChild(pre);
+      box.appendChild(det);
+    }
+  });
   fetch(`/api/store/${encodeURIComponent(slug)}?limit=50`).then(r => r.json()).then(j => {
     $("storeframe").classList.add("on");
     const L = j.layers || {};
@@ -538,6 +608,22 @@ $("askbtn").onclick = () => {
   fetch(`/api/ask?store=${encodeURIComponent($("askbook").value)}&q=${encodeURIComponent(q)}`)
     .then(r => r.json()).then(j => {
       $("askres").textContent = j.context || "(no hits)";
+      // the LLM answers in both languages: question's language + English
+      const ans = $("askans");
+      ans.innerHTML = "";
+      if (j.answer) {
+        for (const [lang, label] of [["uk", "Відповідь (uk)"], ["en", "Answer (en)"]]) {
+          const div = document.createElement("div");
+          div.className = "ansblock";
+          const h = document.createElement("b");
+          h.textContent = label;
+          div.appendChild(h);
+          const p = document.createElement("p");
+          p.textContent = j.answer[lang] || "";
+          div.appendChild(p);
+          ans.appendChild(div);
+        }
+      }
       ai?.classList.remove("running");
       ai?.classList.add("done");
       if (ai) ai.querySelector("text.s").textContent =

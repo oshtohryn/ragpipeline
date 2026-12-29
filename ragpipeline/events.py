@@ -28,9 +28,20 @@ class EventBus:
         self._subs: list[queue.Queue] = []
         self._seq = 0
         self._lock = threading.Lock()
+        self._t0: dict[str, float] = {}
 
     def publish(self, event: dict) -> int:
         """Assign an id, keep it in the ring, fan out to subscribers."""
+        # Stamp real elapsed time onto done events: a tab that reloads
+        # mid-run misses the running event, and UI-side clocks then report
+        # "done · 0s". Cached stages never emit running, so they honestly
+        # report 0s. Stamped before the stdout print so child runs carry it.
+        state = event.get("state")
+        if state == "running":
+            self._t0[event.get("stage", "")] = time.time()
+        elif state == "done" and "secs" not in event:
+            t0 = self._t0.pop(event.get("stage", ""), None)
+            event["secs"] = 0 if t0 is None else max(0, round(time.time() - t0))
         if STDOUT_MODE:
             try:
                 print(json.dumps(event), flush=True)

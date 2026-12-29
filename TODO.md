@@ -79,3 +79,25 @@ Design doc: `docs/superpowers/specs/2026-12-29-process-ui-design.md`.
 - RAM budget still matters on this box: llama-server holds ~21 GB; free was
   ~5 GB. large-v3 fits but leaves little headroom — `small`/`medium` via
   `--whisper-model` when something else needs memory.
+## Shipped this round (post v3 graph)
+- **Sequential fetch→stt**: the fetcher emits `fetch done` when audio is on
+  disk / transcript in hand, and the whisper closure emits its own
+  `stt running/done/failed` — the DAG no longer shows fetch and stt
+  running at once (verified: `fetch done · 4s` → `stt done · 35s`).
+- **Layout**: Ask-a-store card moved under the pipeline DAG; live logs &
+  progress pushed below it (single operator column: DAG → Ask → Logs).
+- **Type-aware branches**: fetch now fans out to stt / parse / quality per
+  what the source needs; legend under the graph spells out each chain;
+  off-path branch edges stay dimmed and a stage lights only its next edge.
+- **Honest timings**: bus stamps `secs` on done events (a tab that reloads
+  mid-run no longer reports `done · 0s`); progress rows seed `start` when
+  replayed without the running event (no more `NaNs`).
+- **Stall guards**: yt-dlp `socket_timeout: 15`, child env
+  `HF_HUB_ETAG_TIMEOUT=10` — a hung network call can no longer freeze a
+  run silently; child runs mirror log records into the bus (log pane works
+  for triggered runs).
+- **Original text**: `/api/store/{slug}/raw` lists bronze originals; the
+  store frame shows them as collapsible `original: … · N chars` panels.
+- **Bilingual answers**: `/api/ask` asks the local LLM once for
+  `{uk, en}`; both render under the answer box; llama-server outage
+  degrades to context-only (`answer: null`).

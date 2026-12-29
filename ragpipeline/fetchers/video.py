@@ -30,6 +30,10 @@ _STT_MODELS: dict = {}
 
 def _default_stt(model: str):
     def stt(path: Path) -> list[tuple[float, str]]:
+        # the stt node lights only while whisper actually transcribes:
+        # fetch (download/load) finishes before speech-to-text starts
+        from ragpipeline.events import emit
+        emit("stt", "running", file=path.name, model=model)
         try:
             from faster_whisper import WhisperModel
         except ImportError as exc:
@@ -48,11 +52,15 @@ def _default_stt(model: str):
                 _STT_MODELS[model] = wm
             segments, _info = wm.transcribe(str(path))
         except Exception as exc:
+            emit("stt", "failed", file=path.name, error=str(exc)[:90])
             raise RuntimeError(
                 f"transcription of {path.name} failed with model "
                 f"{model!r}: {exc}") from exc
-        return [(seg.start, seg.text.strip()) for seg in segments
-                if seg.text.strip()]
+        out = [(seg.start, seg.text.strip()) for seg in segments
+               if seg.text.strip()]
+        emit("stt", "done", file=path.name,
+             chars=sum(len(t) for _, t in out))
+        return out
     return stt
 
 

@@ -1,5 +1,7 @@
 """Process-UI server: index, graph spec, SSE replay, trigger, analytics."""
 
+import os
+
 from fastapi.testclient import TestClient
 
 from ragpipeline.events import EventBus
@@ -68,3 +70,57 @@ def test_trigger_rejects_unknown_cmd():
 def test_analytics_empty_dir(tmp_path):
     c = TestClient(create_app(bus=EventBus(), data_dir=tmp_path))
     assert c.get("/api/analytics").json() == {"stores": []}
+
+
+def test_store_raw_lists_bronze_originals(tmp_path):
+    """The original fetched document (pre-chunk, pre-verify) is readable."""
+    import json
+
+    root = tmp_path / "src1" / "bronze" / "transcripts"
+    root.mkdir(parents=True)
+    (root / "v1").write_text(
+        json.dumps({"text": "привіт"}, ensure_ascii=False), encoding="utf-8")
+    c = TestClient(create_app(bus=EventBus(), data_dir=tmp_path))
+    j = c.get("/api/store/src1/raw").json()
+    assert j["raw"][0]["path"] == os.path.join("transcripts", "v1")
+    assert "привіт" in j["raw"][0]["text"]
+
+
+def test_ask_answers_in_both_languages(monkeypatch):
+    """Ask closes the LLM loop: one call, two answers (uk + en)."""
+    import ragpipeline.llm as llm_mod
+    import ragpipeline.store as store_mod
+
+    class FakeLLM:
+        def __init__(self, cfg):
+            pass
+
+        def chat_json(self, system, user, max_tokens=300):
+            return {"uk": "так", "en": "yes"}
+
+    monkeypatch.setattr(llm_mod, "LLMClient", FakeLLM)
+    monkeypatch.setattr(store_mod, "build_embedder", lambda *a, **k: None)
+    monkeypatch.setattr(store_mod, "search_hybrid", lambda db, emb, q, k=3: [])
+    c = _client()
+    j = c.get("/api/ask?store=src1&q=привіт").json()
+    assert j["answer"] == {"uk": "так", "en": "yes"}
+
+
+def test_ask_survives_llm_outage(monkeypatch):
+    """llama-server down must not sink the ask: context still returned."""
+    import ragpipeline.llm as llm_mod
+    import ragpipeline.store as store_mod
+
+    class DeadLLM:
+        def __init__(self, cfg):
+            pass
+
+        def chat_json(self, system, user, max_tokens=300):
+            raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(llm_mod, "LLMClient", DeadLLM)
+    monkeypatch.setattr(store_mod, "build_embedder", lambda *a, **k: None)
+    monkeypatch.setattr(store_mod, "search_hybrid", lambda db, emb, q, k=3: [])
+    c = _client()
+    j = c.get("/api/ask?store=src1&q=x").json()
+    assert j["answer"] is None and "context" in j

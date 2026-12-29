@@ -303,3 +303,35 @@ def test_cli_ingest_video(tmp_path, monkeypatch):
     assert seen["fetch"] == ("a talk.mp4", "vid-a-talk")
     assert seen["verify"] == "raw speech"
     assert seen["run"] == ("vid-a-talk", "fixed speech", 2)
+
+
+def test_cli_ingest_youtube_stt_flag(tmp_path, monkeypatch):
+    """--stt switches youtube from captions to whisper over downloaded
+    audio: fetch gets stt_model and the DAG lights the stt path."""
+    from ragpipeline import __main__ as cli
+    import ragpipeline.fetchers.youtube as yt_mod
+    import ragpipeline.flow as flow_mod
+    import ragpipeline.llm as llm_mod
+
+    calls = {}
+    monkeypatch.setattr(yt_mod, "fetch_youtube",
+                        lambda **kw: calls.update(kw) or [_doc()])
+    monkeypatch.setattr(flow_mod, "run_source",
+                        lambda docs, cfg, root, slug, embedder=None, **kw:
+                        calls.setdefault("run", (slug, len(docs))))
+
+    class FakeLLM:
+        def __init__(self, cfg):
+            pass
+
+        def chat_json(self, system, user, max_tokens=300):
+            return {"corrections": []}
+
+    monkeypatch.setattr(llm_mod, "LLMClient", FakeLLM)
+    monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: None)
+    cfg_path = _cfg(tmp_path)
+    cli.main(["ingest-youtube", "--stt",
+              "https://www.youtube.com/watch?v=abc123def45",
+              "--config", str(cfg_path)])
+    assert calls["stt_model"], "whisper model must reach the fetcher"
+    assert calls["run"][0] == "yt-abc123def45"

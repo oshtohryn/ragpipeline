@@ -7,7 +7,9 @@ yt-dlp; the defaults are thin wrappers with the same signatures.
 import json
 import logging
 import time
+from pathlib import Path
 
+from ragpipeline.events import emit
 from ragpipeline.fetchers._common import _now
 from ragpipeline.models import Document, VideoMeta
 from ragpipeline.utils import slugify
@@ -34,7 +36,7 @@ def list_targets(targets: list[str], max_videos: int,
         if url.startswith("@"):
             url = f"https://www.youtube.com/{url}/videos"
         opts = {"quiet": True, "no_warnings": True, "extract_flat": True,
-                "skip_download": True}
+                "skip_download": True, "socket_timeout": 15}
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
         entries = info.get("entries") or [info]
@@ -51,7 +53,8 @@ def list_targets(targets: list[str], max_videos: int,
                     time.sleep(delay)
                 per_video_calls += 1
                 with yt_dlp.YoutubeDL({"quiet": True, "no_warnings": True,
-                                       "skip_download": True}) as ydl2:
+                                       "skip_download": True,
+                                       "socket_timeout": 15}) as ydl2:
                     entry = ydl2.extract_info(entry["id"], download=False)
             out.append(_to_meta(entry, channel))
             got += 1
@@ -100,6 +103,43 @@ def fetch_transcript(video_id: str) -> list[tuple[int, str]]:
         raise RuntimeError(f"no transcript for {video_id}: {exc}") from exc
 
 
+def download_audio(url: str, out_wav: str) -> None:
+    """Default audio fetcher: yt-dlp bestaudio + ffmpeg to 16 kHz mono wav."""
+    import subprocess
+    import tempfile
+    import yt_dlp
+
+    with tempfile.TemporaryDirectory() as tmp:
+        opts = {"quiet": True, "no_warnings": True,
+                "format": "bestaudio/best",
+                "socket_timeout": 15,
+                "outtmpl": str(Path(tmp) / "audio.%(ext)s")}
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            ydl.download([url])
+        src = next(Path(tmp).glob("audio.*"))
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+                        "-ar", "16000", "-ac", "1", out_wav], check=True)
+
+
+def stt_segments(url: str, model: str = "large-v3") -> list[tuple[int, str]]:
+    """Whisper over downloaded audio: (start_seconds, text) segments."""
+    import tempfile
+    from ragpipeline.fetchers.video import _default_stt
+
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
+        wav = fh.name
+    try:
+        download_audio(url, wav)
+        # audio is on disk: fetch is done — only now does whisper start,
+        # so the DAG never shows fetch and stt running at once
+        emit("fetch", "done", url=url)
+        # _default_stt returns a path-taking closure (memoized model inside)
+        segs = _default_stt(model)(Path(wav))
+        return [(int(s), t) for s, t in segs if t]
+    finally:
+        Path(wav).unlink(missing_ok=True)
+
+
 def _fmt_ts(seconds: int) -> str:
     seconds = int(seconds)
     h, rem = divmod(seconds, 3600)
@@ -113,9 +153,14 @@ def fetch_youtube(targets: list[str] | None = None,
                   channel: str | None = None,
                   max_videos: int = 10,
                   lister=None, transcript_fetcher=None, source: str = "",
-                  bronze_root=None, delay: float = 1.0) -> list[Document]:
+                  bronze_root=None, delay: float = 1.0,
+                  stt_model: str | None = None,
+                  stt=None) -> list[Document]:
     """Merge targets + channel, resolve metadata, fetch transcripts.
 
+    With `stt_model` set, audio is downloaded and transcribed with
+    faster-whisper instead of reading captions — use when captions are
+    missing or wrong (or the language you need has no track).
     Videos without transcripts are skipped with a warning. Returns
     Documents with chunk_hint="transcript".
     """
@@ -126,6 +171,7 @@ def fetch_youtube(targets: list[str] | None = None,
         raise ValueError("youtube fetch needs targets and/or channel")
     lister = lister or list_targets
     transcript_fetcher = transcript_fetcher or fetch_transcript
+    segmenter = stt or (stt_segments if stt_model else None)
 
     metas = lister(all_targets, max_videos)
     if not metas:
@@ -141,7 +187,11 @@ def fetch_youtube(targets: list[str] | None = None,
     docs: list[Document] = []
     for i, meta in enumerate(metas):
         try:
-            segments = transcript_fetcher(meta.video_id)
+            if segmenter:
+                segments = segmenter(meta.url, stt_model)
+            else:
+                segments = transcript_fetcher(meta.video_id)
+                emit("fetch", "done", video=meta.video_id)
         except RuntimeError as exc:
             log.warning("[youtube] skipping %s: %s", meta.video_id, exc)
             continue
