@@ -31,6 +31,8 @@ UI_DIR = Path(__file__).parent / "ui"
 # pulse when their event fires; pending nodes answer "what is left".
 GRAPH = {
     "nodes": [
+        {"id": "start", "label": "Start",
+         "hint": "run entry: the branch this command takes (params shown on node)"},
         {"id": "fetch", "label": "Fetch",
          "hint": "url / crawl / file / stackexchange / youtube"},
         {"id": "stt", "label": "Speech-to-text",
@@ -51,8 +53,14 @@ GRAPH = {
          "hint": "bge-m3, 1024-dim vectors"},
         {"id": "store", "label": "Store",
          "hint": "LanceDB table under data/<slug>/gold"},
+        {"id": "ai", "label": "Ask → LLM context",
+         "hint": "formats retrieved chunks into the prompt your qwen4 receives"},
     ],
     "edges": [
+        {"from": "start", "to": "fetch"},
+        {"from": "start", "to": "stt"},
+        {"from": "start", "to": "parse"},
+        {"from": "store", "to": "ai"},
         {"from": "fetch", "to": "quality"},
         {"from": "stt", "to": "verify"},
         {"from": "verify", "to": "verify", "cycle": True},

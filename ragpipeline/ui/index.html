@@ -50,6 +50,7 @@
   .node.running text.s { fill: var(--run); }
   .node.offpath rect { stroke-dasharray: 4 5; opacity: .5; }
   .node.offpath text { opacity: .55; }
+  .edge.dimmed { opacity: .28; }
   .node.done rect { stroke: var(--done); stroke-width: 2; }
   .node.done circle.dot { fill: var(--done); }
   .node.done text.s { fill: var(--done); }
@@ -196,8 +197,9 @@
 </main>
 <script>
 const POS = {   // fixed coordinates: stable across refreshes
+  start: [-180, 170],
   fetch: [40, 40], quality: [250, 40], chunk: [460, 40], classify: [670, 40], embed: [670, 170],
-  stt: [40, 170], verify: [250, 170], store: [460, 170],
+  stt: [40, 170], verify: [250, 170], store: [460, 170], ai: [460, 300],
   parse: [40, 300], figures: [250, 300],
 };
 const NW = 176, NH = 56;   // node size
@@ -232,6 +234,7 @@ const PATHS = {
   "ingest-file": ["fetch", "quality", "chunk", "classify", "embed", "store"],
   "ingest-stackexchange": ["fetch", "quality", "chunk", "classify", "embed", "store"],
   "crawl": ["fetch", "quality", "chunk", "classify", "embed", "store"],
+  "ingest": ["parse", "figures", "chunk", "classify", "embed", "store"],
   "ingest-video": ["stt", "verify", "fetch", "quality", "chunk",
                    "classify", "embed", "store"],
 };
@@ -242,8 +245,23 @@ function markRunPath(cmd, params) {
     .map(([k, v]) => `${k}=${String(v).slice(0, 40)}`).join(" · ");
   $("runinfo").textContent = `run: ${cmd}${shown ? " · " + shown : ""}`;
   const path = PATHS[cmd];
+  // the start node carries the run's params; its branch edge lights up
+  const st = nodeG("start");
+  if (st) {
+    st.querySelector("text.s").textContent =
+      cmd + (shown ? " · " + shown.slice(0, 46) : "");
+    st.classList.add("done");
+  }
+  for (const to of ["fetch", "stt", "parse"]) {
+    const edge = document.querySelector(`.edge[data-from="start"][data-to="${to}"]`);
+    if (!edge) continue;
+    edge.classList.toggle("traversed", !!path && path[0] === to);
+    edge.classList.toggle("dimmed", !!path && path[0] !== to);
+  }
   for (const g of document.querySelectorAll("#dag .node")) {
-    const off = !!path && !path.includes(g.dataset.id);
+    // start carries the run; ai answers asks — neither is a pipeline stage
+    const off = !!path && !path.includes(g.dataset.id)
+      && g.dataset.id !== "start" && g.dataset.id !== "ai";
     g.classList.toggle("offpath", off);
     let t = g.querySelector("title");
     if (!t) { t = document.createElementNS("http://www.w3.org/2000/svg", "title");
@@ -274,7 +292,8 @@ function drawGraph() {
       d = `M ${x1 + NW} ${y1 + NH / 2} C ${x1 + NW + 60} ${y1 + NH / 2}, ${x2 - 60} ${y2 + NH / 2}, ${x2 - 4} ${y2 + NH / 2}`;
     }
     const p = el("path", {d, class: "edge" + (e.cycle ? " cycle" : ""),
-                          "data-from": e.from, "marker-end": "url(#arrow)"});
+                          "data-from": e.from, "data-to": e.to,
+                          "marker-end": "url(#arrow)"});
     svg.appendChild(p);
   }
   for (const n of graph.nodes) {
@@ -509,9 +528,25 @@ $("refreshbtn").onclick = loadStores;
 $("askbtn").onclick = () => {
   const q = $("askq").value.trim();
   if (!q || !$("askbook").value) return;
+  // the AI node animates while the retrieval + context formatting runs
+  const ai = nodeG("ai");
+  const edge = document.querySelector('.edge[data-from="store"][data-to="ai"]');
+  ai?.classList.remove("done", "failed");
+  ai?.classList.add("running");
+  edge?.classList.add("flowing");
+  edge?.classList.remove("traversed");
   fetch(`/api/ask?store=${encodeURIComponent($("askbook").value)}&q=${encodeURIComponent(q)}`)
     .then(r => r.json()).then(j => {
       $("askres").textContent = j.context || "(no hits)";
+      ai?.classList.remove("running");
+      ai?.classList.add("done");
+      if (ai) ai.querySelector("text.s").textContent =
+        `hits=${(j.hits || []).length} · ctx=${(j.context || "").length} chars`;
+      edge?.classList.remove("flowing");
+      edge?.classList.add("traversed");
+    }).catch(() => {
+      ai?.classList.remove("running");
+      ai?.classList.add("failed");
     });
 };
 
