@@ -103,6 +103,13 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
         chunk_bar = progress.add_task("chunks", total=None)
         cls_bar = progress.add_task("classify", total=None)
 
+        def track(bar, stage):
+            """Rich bar update plus a bus event so the UI shows %/ETA."""
+            def cb(step, total):
+                progress.update(bar, total=total, completed=step)
+                emit(stage, "progress", done=step, total=total)
+            return cb
+
         @task(name="parse")
         def t_parse():
             cached = load_stage(root, "parse")
@@ -112,10 +119,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
                 return [_reconstruct(Page, c) for c in cached]
             emit("parse", "running", source=pdf_path.name)
             logger.info("[parse] extracting text from %s", pdf_path.name)
-            pages = parse_pdf(
-                pdf_path,
-                progress=lambda step, total: progress.update(
-                    parse_bar, total=total, completed=step))
+            pages = parse_pdf(pdf_path, progress=track(parse_bar, "parse"))
             save_stage(root, "parse", [asdict(p) for p in pages])
             emit("parse", "done", pages=len(pages))
             logger.info("[parse] done: %d pages", len(pages))
@@ -132,8 +136,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             logger.info("[figures] extracting figures")
             figs = extract_figures(
                 pdf_path, book, gold_figures_dir(root), pages,
-                progress=lambda step, total: progress.update(
-                    fig_bar, total=total, completed=step))
+                progress=track(fig_bar, "figures"))
             save_stage(root, "figures", [asdict(f) for f in figs])
             emit("figures", "done", figures=len(figs))
             logger.info("[figures] done: %d figures", len(figs))
@@ -167,8 +170,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             cls = classify_and_rank(
                 chunks, figures, client, workers=4,
                 batch_size=config.classify_batch_size,
-                progress=lambda step, total: progress.update(
-                    cls_bar, total=total, completed=step))
+                progress=track(cls_bar, "classify"))
             save_stage(root, "classifications", [asdict(c) for c in cls])
             emit("classify", "done", classified=len(cls))
             logger.info("[classify] done: %d classifications", len(cls))
@@ -238,6 +240,13 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
         chunk_bar = progress.add_task("chunks", total=None)
         cls_bar = progress.add_task("classify", total=None)
 
+        def track(bar, stage):
+            """Rich bar update plus a bus event so the UI shows %/ETA."""
+            def cb(step, total):
+                progress.update(bar, total=total, completed=step)
+                emit(stage, "progress", done=step, total=total)
+            return cb
+
         @task(name="chunks")
         def t_chunks():
             cached = load_stage(root, "chunks")
@@ -304,8 +313,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             cls = classify_and_rank(
                 chunks, figures, client, workers=4,
                 batch_size=config.classify_batch_size,
-                progress=lambda step, total: progress.update(
-                    cls_bar, total=total, completed=step))
+                progress=track(cls_bar, "classify"))
             save_stage(root, "classifications", [asdict(c) for c in cls])
             emit("classify", "done", classified=len(cls))
             logger.info("[classify] done: %d classifications", len(cls))

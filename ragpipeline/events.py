@@ -9,6 +9,7 @@ A slow subscriber never blocks the pipeline: its queue is capped and full
 queues drop events — the client resyncs via Last-Event-ID.
 """
 import logging
+import time
 import queue
 import threading
 from collections import deque
@@ -61,8 +62,9 @@ class BusLogHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
+            stamp = time.strftime("%H:%M:%S", time.localtime(record.created))
             self.bus.publish({"kind": "log", "level": record.levelname,
-                              "line": record.getMessage()})
+                              "time": stamp, "line": record.getMessage()})
         except Exception:
             pass  # the log pane must never sink a pipeline run
 

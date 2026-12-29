@@ -72,7 +72,7 @@ TRIGGER_PARAMS = {
     "ingest-file": {"positional": ["path"], "flags": {}},
     "ingest-video": {"positional": [], "flags": {
         "path": "--path", "whisper_model": "--whisper-model"}},
-    "ingest-youtube": {"positional": [], "flags": {
+    "ingest-youtube": {"positional": ["urls"], "flags": {
         "channel": "--channel", "max_videos": "--max-videos"}},
     "ingest-stackexchange": {"positional": [], "flags": {
         "site": "--site", "tagged": "--tagged", "max": "--max"}},
@@ -92,6 +92,10 @@ def create_app(bus=None, data_dir=None):
     @app.get("/api/graph")
     def graph():
         return GRAPH
+
+    @app.get("/api/commands")
+    def commands():
+        return {"commands": sorted(TRIGGER_PARAMS)}
 
     @app.get("/api/events")
     def events(last_event_id: int = 0, max_events: int | None = None):
@@ -159,7 +163,21 @@ def create_app(bus=None, data_dir=None):
         rows = table.to_arrow().to_pylist()[:limit]
         keep = ("chunk_id", "kind", "source", "title", "text", "fixes_count",
                 "parent_id", "score")
-        return {"slug": slug,
+        root = Path(cfg.data_dir) / slug
+        bronze_dir = root / "bronze"
+        n_bronze = (sum(1 for p in bronze_dir.rglob("*") if p.is_file())
+                    if bronze_dir.exists() else 0)
+        stages_dir = root / "silver" / "stages"
+
+        def _stage_n(name: str) -> int:
+            p = stages_dir / f"{name}.json"
+            return len(json.loads(p.read_text(encoding="utf-8"))) if p.exists() else 0
+
+        layers = {"bronze": n_bronze,
+                  "silver_chunks": _stage_n("chunks"),
+                  "silver_classifications": _stage_n("classifications"),
+                  "gold": table.count_rows()}
+        return {"slug": slug, "layers": layers,
                 "records": [{k: r.get(k) for k in keep if r.get(k) is not None}
                             for r in rows]}
 
@@ -192,7 +210,11 @@ def create_app(bus=None, data_dir=None):
             return {"started": False, "error": f"unknown cmd {cmd!r}"}
         argv = [cmd]
         for name in spec["positional"]:
-            argv.append(str(params.get(name, "")))
+            val = str(params.get(name, "")).strip()
+            if not val:
+                continue
+            # youtube takes many URLs at once: split on whitespace/commas
+            argv += val.replace(",", " ").split() if name == "urls" else [val]
         for name, flag in spec["flags"].items():
             if params.get(name) not in (None, ""):
                 argv += [flag, str(params[name])]

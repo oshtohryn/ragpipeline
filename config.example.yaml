@@ -3,7 +3,7 @@
 # LanceDB folder stores — no cloud API keys anywhere.
 
 llm_url: http://127.0.0.1:9931/v1     # OpenAI-compatible endpoint (llama-server, vLLM, …)
-llm_model: your-model.gguf            # model id the server serves
+llm_model: Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf            # model id the server serves
 embed_model: BAAI/bge-m3              # sentence-transformers model name
 
 # Optional remote embedder (e.g. an embedding server); empty = local torch

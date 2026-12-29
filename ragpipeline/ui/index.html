@@ -6,311 +6,482 @@
 <title>ragpipeline — process view</title>
 <style>
   :root {
-    --bg: #f6f5f2; --panel: #ffffff; --ink: #23211d; --muted: #6f6a61;
-    --line: #e4e1da; --accent: #3d6df2; --ok: #2e9e6b; --run: #d97706;
-    --fail: #d4483b; --idle: #b9b4aa;
-    --radius: 12px; --shadow: 0 1px 2px rgba(35,33,29,.06), 0 8px 24px rgba(35,33,29,.05);
-    font-family: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #201e1a; --muted: #756f63;
+    --line: #e6e2d9; --edge: #cfcabf; --accent: #4f6bf0; --accent-soft: #eceffe;
+    --run: #189a62; --run-soft: #e5f6ee; --fail: #d64545; --fail-soft: #fdecec;
+    --done: #4f6bf0; --idle: #b4aea2;
+    --shadow: 0 1px 2px rgba(30,27,20,.06), 0 10px 30px rgba(30,27,20,.07);
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #1c1b18; --panel: #26241f; --ink: #ece9e2; --muted: #a09a8e;
-      --line: #37342c; --accent: #7d9bff; --ok: #58c08d; --run: #e6a23c;
-      --fail: #e0705f; --idle: #55524a;
-      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+      --bg: #191814; --panel: #23211c; --ink: #edeae2; --muted: #a29b8d;
+      --line: #35322a; --edge: #4a463c; --accent: #8fa3ff; --accent-soft: #2a2f45;
+      --run: #4cc48d; --run-soft: #1e3a2e; --fail: #ef7b70; --fail-soft: #402724;
+      --done: #8fa3ff; --idle: #5c574c;
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.3);
     }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); }
-  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .node { cursor: pointer; }
-  .node:hover rect { stroke-width: 2.5; }
-  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px;
-           background: var(--panel); border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 15px; margin: 0; font-weight: 650; letter-spacing: .01em; }
-  #status { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 999px;
-            background: #eceae4; color: var(--muted); }
-  #status.running { background: #fdf1e3; color: var(--run); }
-  main { display: grid; grid-template-columns: minmax(420px, 1.2fr) 1fr; gap: 16px;
-         padding: 16px 20px; align-items: start; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.5 system-ui, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 22px;
+           border-bottom: 1px solid var(--line); background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: -.01em; }
+  #status { margin-left: auto; font: 12px var(--mono); color: var(--muted);
+            padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px;
+            background: var(--bg); }
+  main { display: grid; grid-template-columns: 1fr 380px; gap: 16px; padding: 16px 22px; }
   .card { background: var(--panel); border: 1px solid var(--line);
-          border-radius: var(--radius); box-shadow: var(--shadow); }
-  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
-             color: var(--muted); margin: 0; padding: 12px 14px 8px; }
-  #dagwrap { padding: 6px; }
-  svg { width: 100%; height: auto; display: block; }
-  .node rect { fill: #eceae4; stroke: var(--line); transition: fill .3s, stroke .3s; }
-  .node text { font-size: 12px; fill: var(--ink); pointer-events: none; }
-  .node .sub { font-size: 9.5px; fill: var(--muted); }
-  .node.running rect { fill: #fdf1e3; stroke: var(--run); }
-  .node.running rect { animation: pulse 1.2s ease-in-out infinite; }
-  .node.done rect { fill: #e7f5ee; stroke: var(--ok); }
-  .node.failed rect { fill: #fbeae8; stroke: var(--fail); }
-  @keyframes pulse { 50% { stroke-width: 3; } }
-  .edge { stroke: var(--idle); stroke-width: 1.4; fill: none; marker-end: url(#arrow); }
-  .edge.cycle { stroke-dasharray: 4 4; stroke: var(--run); }
-  .edge.hot { stroke-width: 2.6; }
-  #right { display: flex; flex-direction: column; gap: 16px; }
-  #logs { height: 220px; overflow-y: auto; padding: 4px 14px 12px;
-          font: 11.5px/1.5 ui-monospace, Consolas, monospace; color: var(--muted); }
+          border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px; }
+  .card h2 { font-size: 12px; margin: 0 0 10px; text-transform: uppercase;
+             letter-spacing: .08em; color: var(--muted); }
+  #graphcard svg { width: 100%; height: auto; display: block; }
+
+  /* ---- graph nodes: border animates with status ---- */
+  .node rect { fill: var(--panel); stroke: var(--idle); stroke-width: 1.5;
+               transition: stroke .35s ease, filter .35s ease; }
+  .node text.t { font: 600 12.5px system-ui, sans-serif; fill: var(--ink); }
+  .node text.s { font: 10px var(--mono); fill: var(--muted); transition: fill .35s; }
+  .node circle.dot { fill: var(--idle); transition: fill .35s; }
+  .node.running rect { stroke: var(--run); stroke-width: 2;
+                       animation: breathe 1.3s ease-in-out infinite; }
+  .node.running circle.dot { fill: var(--run); animation: blink 1s ease-in-out infinite; }
+  .node.running text.s { fill: var(--run); }
+  .node.done rect { stroke: var(--done); stroke-width: 2; }
+  .node.done circle.dot { fill: var(--done); }
+  .node.done text.s { fill: var(--done); }
+  .node.failed rect { stroke: var(--fail); stroke-width: 2;
+                      animation: breathe 1.3s ease-in-out infinite; }
+  .node.failed circle.dot { fill: var(--fail); animation: blink 1s infinite; }
+  .node.failed text.s { fill: var(--fail); }
+  @keyframes breathe { 0%,100% { stroke-opacity: 1; } 50% { stroke-opacity: .35; } }
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: .25; } }
+
+  /* ---- edges: animate while their source stage runs ---- */
+  .edge { fill: none; stroke: var(--edge); stroke-width: 1.6;
+          transition: stroke .35s ease; }
+  .edge.flowing { stroke: var(--run); stroke-dasharray: 7 6;
+                  animation: dashflow .55s linear infinite; }
+  .edge.traversed { stroke: var(--done); }
+  .edge.cycle { stroke-dasharray: 4 5; }
+  .edge.cycle.flowing { animation: dashflow .55s linear infinite; }
+  @keyframes dashflow { to { stroke-dashoffset: -13; } }
+
+  /* ---- progress widget (console-style bars with % and ETA) ---- */
+  #prog { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .prow { font: 11px var(--mono); color: var(--muted); }
+  .prow .bar { height: 6px; border-radius: 999px; background: var(--line);
+               overflow: hidden; margin-top: 3px; }
+  .prow .bar i { display: block; height: 100%; width: 0; border-radius: 999px;
+                 background: var(--run); transition: width .4s ease; }
+  .prow.done .bar i { background: var(--done); }
+
+  /* ---- logs ---- */
+  #logs { font: 11px/1.6 var(--mono); max-height: 260px; overflow-y: auto;
+          border-top: 1px solid var(--line); padding-top: 8px; }
+  #logs div { white-space: pre-wrap; word-break: break-word; color: var(--muted); }
   #logs .err { color: var(--fail); }
-  #logs .warn { color: var(--run); }
-  #logs:empty::after { content: "no log lines yet — trigger a run";
-    color: var(--muted); font-style: italic; }
-  form#trigger { padding: 0 14px 14px; display: grid; gap: 8px; }
-  form#trigger label { font-size: 12px; display: grid; gap: 3px; }
-  form#trigger .help { font-size: 11px; color: var(--muted); }
-  input, select, button { font: inherit; font-size: 13px; padding: 7px 10px;
-    border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+  #logs .warn { color: #b9821f; }
+  #logs:empty::after { content: "no log lines yet — trigger a run"; font-style: italic; }
+
+  /* ---- forms ---- */
+  label.f { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  input, select, button, textarea { font: inherit; font-size: 13px; padding: 7px 10px;
+    border: 1px solid var(--line); border-radius: 9px; background: var(--panel);
     color: var(--ink); }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  button { background: var(--accent); border-color: var(--accent); color: #fff;
-           cursor: pointer; font-weight: 600; }
-  button:hover { filter: brightness(1.07); }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  th, td { text-align: left; padding: 5px 14px; border-top: 1px solid var(--line); }
-  th { color: var(--muted); font-weight: 600; }
-  #stores tbody tr { cursor: pointer; }
-  #stores tbody tr:hover { background: #f4f2ec; }
-  #detail, #askout { padding: 0 14px 14px; font-size: 12px; }
-  #detail pre, #askout pre { white-space: pre-wrap; background: #f4f2ec;
-    border-radius: 8px; padding: 10px; max-height: 200px; overflow-y: auto; }
-  .hit { border-top: 1px solid var(--line); padding: 6px 0; }
-  .hit b { color: var(--accent); }
+  input:focus-visible, select:focus-visible, button:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 1px; }
+  button { cursor: pointer; background: var(--accent); border-color: var(--accent);
+           color: #fff; font-weight: 600; transition: filter .15s, transform .05s; }
+  button:hover { filter: brightness(1.08); }
+  button:active { transform: translateY(1px); }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
+
+  /* ---- stores explorer ---- */
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th { text-align: left; font-size: 10.5px; text-transform: uppercase;
+       letter-spacing: .06em; color: var(--muted); padding: 4px 8px; }
+  td { padding: 6px 8px; border-top: 1px solid var(--line); color: var(--ink); }
+  tbody tr { cursor: pointer; transition: background .15s; }
+  tbody tr:hover { background: var(--accent-soft); }
+  tbody tr.sel { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+  .pill { display: inline-block; font: 10.5px var(--mono); padding: 1px 8px;
+          border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+          margin-right: 4px; }
+  .pill.fact { background: var(--run-soft); color: var(--run); }
+  .pill.howto { background: #fdf1df; color: #b9821f; }
+  .pill.other { background: var(--line); color: var(--muted); }
+
+  /* ---- store detail frame ---- */
+  #storeframe { display: none; margin-top: 12px; border-top: 1px dashed var(--line);
+                padding-top: 12px; }
+  #storeframe.on { display: block; animation: rise .25s ease; }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
+  .layers { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+  .layer { flex: 1; text-align: center; border: 1px solid var(--line);
+           border-radius: 10px; padding: 6px 4px; font: 11px var(--mono);
+           color: var(--muted); background: var(--bg); }
+  .layer b { display: block; font-size: 15px; color: var(--ink); }
+  .layers .arr { color: var(--edge); }
+  #recs { max-height: 180px; overflow-y: auto; }
+  #recs div { padding: 5px 8px; border-radius: 8px; cursor: pointer;
+              font: 11.5px var(--mono); color: var(--muted); }
+  #recs div:hover { background: var(--accent-soft); color: var(--ink); }
+  #recdetail { display: none; margin-top: 8px; background: var(--bg);
+               border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+  #recdetail.on { display: block; animation: rise .2s ease; }
+  #recdetail .grid { display: grid; grid-template-columns: max-content 1fr;
+                     gap: 2px 10px; font: 11.5px var(--mono); margin-bottom: 8px; }
+  #recdetail .grid b { color: var(--muted); font-weight: 400; }
+  #recdetail pre { margin: 0; max-height: 160px; overflow-y: auto; white-space: pre-wrap;
+                   font: 11.5px/1.55 var(--mono); color: var(--ink); }
+  #askres { font: 11.5px/1.55 var(--mono); color: var(--muted); max-height: 200px;
+            overflow-y: auto; margin-top: 8px; white-space: pre-wrap; }
 </style>
 </head>
 <body>
 <header>
   <h1>ragpipeline · process view</h1>
-  <span id="status">idle — waiting for events</span>
+  <span id="status">idle</span>
 </header>
 <main>
-  <section class="card" id="dagwrap"><svg id="dag" viewBox="0 0 940 430"></svg></section>
-  <div id="right">
-    <section class="card"><h2>Live log</h2><div id="logs"></div></section>
-    <section class="card"><h2>Trigger a run</h2>
-      <form id="trigger">
-        <label>Command
-          <select id="cmd"></select>
-        </label>
-        <div id="params"></div>
-        <button type="submit">Start</button>
-      </form>
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <section class="card" id="graphcard">
+      <h2>Pipeline DAG — nodes breathe green while running, edges flow</h2>
+      <svg id="dag" role="img" aria-label="pipeline graph"></svg>
     </section>
-    <section class="card"><h2>Stores (LanceDB)</h2>
-      <table id="stores"><thead><tr><th>store</th><th>records</th>
-        <th>kinds</th><th>fixes</th></tr></thead><tbody></tbody></table>
-      <div id="detail"></div>
+    <section class="card">
+      <h2>Live logs &amp; progress</h2>
+      <div id="prog"></div>
+      <div id="logs"></div>
     </section>
-    <section class="card"><h2>Ask a store (the LLM's view)</h2>
-      <div id="askout" style="padding:0 14px 8px">
-        <input id="askq" placeholder="query…" style="width:70%">
-        <select id="askbook"></select>
-        <button id="askbtn" type="button">Ask</button>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:16px">
+    <section class="card">
+      <h2>Trigger a run</h2>
+      <label class="f" for="cmd">command</label>
+      <select id="cmd"></select>
+      <div id="params"></div>
+      <button id="trigger" style="margin-top:10px;width:100%">Start run</button>
+    </section>
+    <section class="card">
+      <h2>LanceDB stores</h2>
+      <table><thead><tr><th>store</th><th>records</th><th>kinds / fixes</th></tr></thead>
+      <tbody id="stores"></tbody></table>
+      <div id="storeframe">
+        <div class="layers" id="layers"></div>
+        <div id="recs"></div>
+        <div id="recdetail"></div>
+      </div>
+    </section>
+    <section class="card">
+      <h2>Ask a store (what an LLM receives)</h2>
+      <select id="askbook" style="width:100%"></select>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <input id="askq" placeholder="query…" style="flex:1">
+        <button id="askbtn">Ask</button>
       </div>
       <div id="askres"></div>
     </section>
   </div>
 </main>
 <script>
-const POS = {                       // fixed coordinates: stable across refreshes
-  fetch: [70, 60], quality: [265, 60], chunk: [460, 60], classify: [655, 60], embed: [830, 60],
-  stt: [70, 190], verify: [265, 190], store: [830, 190],
-  parse: [70, 320], figures: [265, 320],
+const POS = {   // fixed coordinates: stable across refreshes
+  fetch: [40, 40], quality: [250, 40], chunk: [460, 40], classify: [670, 40], embed: [670, 170],
+  stt: [40, 170], verify: [250, 170], store: [460, 170],
+  parse: [40, 300], figures: [250, 300],
 };
-const HELP = {                      // what each trigger parameter is for
+const NW = 176, NH = 56;   // node size
+const HELP = {              // what each trigger parameter is for
   "ingest-url":   [["url", "page address to fetch and ingest"]],
   "ingest-file":  [["path", "local .txt/.md/.html file to ingest"]],
   "ingest-video": [["path", "video file or folder of videos"],
                    ["whisper_model", "speech-to-text model; empty = config default (large-v3)"]],
-  "ingest-youtube": [["channel", "channel handle, e.g. @w2ae"],
+  "ingest-youtube": [["urls", "direct video URLs and/or @channel handle — space or comma separated"],
+                     ["channel", "channel handle, e.g. @w2ae"],
                      ["max_videos", "cap on how many videos to pull"]],
   "ingest-stackexchange": [["site", "e.g. electronics.stackexchange.com"],
                            ["tagged", "tag name to collect questions by"],
                            ["max", "max questions (default 50)"]],
-  "crawl":        [["url", "seed page for the bounded crawl"],
-                   ["max_pages", "page budget for the crawl"],
-                   ["delay", "seconds between requests"]],
+  "crawl":         [["url", "site root to crawl"],
+                    ["max_pages", "page cap for this crawl"],
+                    ["delay", "seconds between requests"]],
 };
-const svg = document.getElementById("dag");
-const NS = "http://www.w3.org/2000/svg";
+const svgNS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
 let graph = null;
 
-async function boot() {
-  graph = await (await fetch("/api/graph")).json();
-  drawGraph();
-  const sel = document.getElementById("cmd");
-  for (const cmd of Object.keys(HELP)) sel.add(new Option(cmd, cmd));
-  sel.onchange = renderParams;
-  renderParams();
-  document.getElementById("trigger").onsubmit = startRun;
-  document.getElementById("askbtn").onclick = askStore;
-  loadAnalytics();
-  streamEvents();
+function el(tag, attrs) {
+  const e = document.createElementNS(svgNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  return e;
 }
-
 function drawGraph() {
-  svg.innerHTML = `<defs><marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4"
-    markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L8,4L0,8z"
-    fill="#b9b4aa"/></marker></defs>`;
+  const svg = $("dag");
+  svg.innerHTML = "";
+  const defs = el("defs", {});
+  const mk = el("marker", {id: "arrow", viewBox: "0 0 10 10", refX: 9, refY: 5,
+                           markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse"});
+  mk.appendChild(el("path", {d: "M0 0 L10 5 L0 10 z", fill: "context-stroke"}));
+  defs.appendChild(mk);
+  svg.appendChild(defs);
   for (const e of graph.edges) {
     const [x1, y1] = POS[e.from], [x2, y2] = POS[e.to];
     let d;
-    if (e.from === e.to) {                       // cycle: arc over the node
-      d = `M ${x1 + 40} ${y1} C ${x1 + 30} ${y1 - 55}, ${x1 + 110} ${y1 - 55}, ${x1 + 90} ${y1}`;
-    } else if (e.from === "verify" || e.from === "figures") {
-      const mx = (x1 + x2) / 2;                  // lane change: smooth S-curve
-      d = `M ${x1 + 65} ${y1 + 22} C ${mx} ${y1 + 22}, ${mx} ${y2 - 22}, ${x2 + 20} ${y2 - 6}`;
-    } else if (x1 === x2) {                      // vertical: straight down
-      d = `M ${x1 + 65} ${y1 + 44} L ${x2 + 65} ${y2 - 6}`;
-    } else {
-      d = `M ${x1 + 130} ${y1 + 22} L ${x2 + 14} ${y2 + 22}`;
+    if (e.cycle) {   // self-loop over the verify node
+      d = `M ${x1 + 60} ${y1} C ${x1 + 40} ${y1 - 46}, ${x1 + 130} ${y1 - 46}, ${x1 + 120} ${y1}`;
+    } else if (Math.abs(y1 - y2) < 4) {          // horizontal
+      d = `M ${x1 + NW} ${y1 + NH / 2} L ${x2 - 4} ${y2 + NH / 2}`;
+    } else if (x2 === x1) {                      // vertical down
+      d = `M ${x1 + NW / 2} ${y1 + NH} L ${x2 + NW / 2} ${y2 - 4}`;
+    } else {                                     // elbow
+      d = `M ${x1 + NW} ${y1 + NH / 2} C ${x1 + NW + 60} ${y1 + NH / 2}, ${x2 - 60} ${y2 + NH / 2}, ${x2 - 4} ${y2 + NH / 2}`;
     }
-    const p = document.createElementNS(NS, "path");
-    p.setAttribute("d", d);
-    p.setAttribute("class", "edge" + (e.cycle ? " cycle" : ""));
-    p.dataset.from = e.from;
+    const p = el("path", {d, class: "edge" + (e.cycle ? " cycle" : ""),
+                          "data-from": e.from, "marker-end": "url(#arrow)"});
     svg.appendChild(p);
   }
   for (const n of graph.nodes) {
     const [x, y] = POS[n.id];
-    const g = document.createElementNS(NS, "g");
-    g.setAttribute("class", "node");
-    g.dataset.id = n.id;
-    g.innerHTML = `<rect x="${x}" y="${y}" width="130" height="44" rx="10"></rect>
-      <text x="${x + 65}" y="${y + 20}" text-anchor="middle">${n.label}</text>
-      <text class="sub" x="${x + 65}" y="${y + 34}" text-anchor="middle"></text>
-      <title>${n.hint}</title>`;
-    g.onclick = () => showHint(n);
+    const g = el("g", {class: "node", "data-id": n.id});
+    g.appendChild(el("rect", {x, y, width: NW, height: NH, rx: 12}));
+    const t = el("text", {x: x + 14, y: y + 23, class: "t"});
+    t.textContent = n.label;
+    g.appendChild(t);
+    const s = el("text", {x: x + 14, y: y + 41, class: "s"});
+    s.textContent = "";
+    g.appendChild(s);
+    g.appendChild(el("circle", {class: "dot", cx: x + NW - 16, cy: y + 16, r: 5}));
+    const tt = el("title", {});
+    tt.textContent = n.hint;
+    g.appendChild(tt);
     svg.appendChild(g);
   }
+  // fit viewBox to actual node extents so nothing is cut by the frame
+  const xs = Object.values(POS).map(p => p[0]), ys = Object.values(POS).map(p => p[1]);
+  const pad = 26;
+  svg.setAttribute("viewBox",
+    `${Math.min(...xs) - pad} ${Math.min(...ys) - pad} ` +
+    `${Math.max(...xs) + NW + pad - (Math.min(...xs) - pad)} ` +
+    `${Math.max(...ys) + NH + pad - (Math.min(...ys) - pad)}`);
+}
+function nodeG(id) { return document.querySelector(`.node[data-id="${id}"]`); }
+function setSub(id, text) {
+  const g = nodeG(id);
+  if (g) g.querySelector("text.s").textContent = text;
+}
+function edgesFrom(id) {
+  return [...document.querySelectorAll(`.edge[data-from="${id}"]`)];
 }
 
-function showHint(n) {
-  const det = document.getElementById("detail");
-  det.innerHTML = `<div class="hit"><b>${n.label}</b> — ${n.hint}</div>`;
+/* ---- progress widget: % + elapsed + ETA per running stage ---- */
+const progState = {};   // stage -> {done,total,start,etaBase}
+function progRow(stage) {
+  let row = document.querySelector(`.prow[data-stage="${stage}"]`);
+  if (!row) {
+    row = document.createElement("div");
+    row.className = "prow";
+    row.dataset.stage = stage;
+    row.innerHTML = `<span class="lbl"></span><div class="bar"><i></i></div>`;
+    $("prog").appendChild(row);
+  }
+  return row;
 }
+function tickProgress() {
+  const now = Date.now();
+  for (const [stage, st] of Object.entries(progState)) {
+    const row = progRow(stage);
+    const secs = Math.round((now - st.start) / 1000);
+    if (st.finished) {
+      row.classList.add("done");
+      row.querySelector(".lbl").textContent = `${stage} done · ${secs}s`;
+      row.querySelector(".bar i").style.width = "100%";
+    } else if (st.total && st.done) {
+      const pct = Math.min(100, Math.round(st.done / st.total * 100));
+      const eta = st.done > 0 ? Math.round(secs * (st.total - st.done) / st.done) : null;
+      row.querySelector(".lbl").textContent =
+        `${stage} ${pct}% · ${secs}s` + (eta != null ? ` · eta ${eta}s` : "");
+      row.querySelector(".bar i").style.width = pct + "%";
+    } else {
+      row.querySelector(".lbl").textContent = `${stage} running… ${secs}s`;
+    }
+  }
+}
+setInterval(tickProgress, 1000);
 
+/* ---- event stream ---- */
+function handleEvent(ev) {
+  if (ev.kind === "log") {
+    const line = document.createElement("div");
+    if (ev.level === "ERROR") line.className = "err";
+    else if (ev.level === "WARNING") line.className = "warn";
+    line.textContent = `${ev.time || ""} ${ev.line}`;
+    const box = $("logs");
+    const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    box.appendChild(line);
+    while (box.childElementCount > 300) box.firstChild.remove();
+    if (stick) box.scrollTop = box.scrollHeight;
+    return;
+  }
+  if (ev.stage === "run") {
+    $("status").textContent = ev.state === "start" ? "running…" :
+      ev.state === "failed" ? "failed" : `done: ${ev.cmd || ""}`.trim();
+    return;
+  }
+  const g = nodeG(ev.stage);
+  if (ev.state === "progress") {
+    progState[ev.stage] = Object.assign(progState[ev.stage] || {},
+      {done: ev.done, total: ev.total});
+    tickProgress();
+    return;
+  }
+  if (!g) return;
+  if (ev.state === "running") {
+    g.classList.add("running");
+    g.classList.remove("done", "failed");
+    progState[ev.stage] = {start: Date.now()};
+    for (const e of edgesFrom(ev.stage)) e.classList.add("flowing");
+    setSub(ev.stage, "running…");
+  } else if (ev.state === "done") {
+    g.classList.remove("running", "failed");
+    g.classList.add("done");
+    for (const e of edgesFrom(ev.stage)) {
+      e.classList.remove("flowing");
+      e.classList.add("traversed");
+    }
+    const st = progState[ev.stage];
+    if (st) { st.finished = true; st.done = st.total || 1; tickProgress(); }
+    const bits = Object.entries(ev).filter(([k]) => k !== "stage" && k !== "state")
+      .map(([k, v]) => `${k}=${v}`);
+    setSub(ev.stage, bits.join(" · ") || "done");
+  } else if (ev.state === "failed") {
+    g.classList.remove("running");
+    g.classList.add("failed");
+    for (const e of edgesFrom(ev.stage)) e.classList.remove("flowing");
+    setSub(ev.stage, ev.error || "failed");
+  }
+}
 function streamEvents() {
   const es = new EventSource("/api/events");
-  const status = document.getElementById("status");
-  es.onmessage = (m) => {
-    const ev = JSON.parse(m.data);
-    if (ev.kind === "log") {
-      const box = document.getElementById("logs");
-      const line = document.createElement("div");
-      if (ev.level === "ERROR") line.className = "err";
-      else if (ev.level === "WARNING") line.className = "warn";
-      line.textContent = `${ev.level}  ${ev.line}`;
-      box.appendChild(line);
-      while (box.childElementCount > 500) box.firstChild.remove();
-      box.scrollTop = box.scrollHeight;
-      return;
-    }
-    if (ev.stage === "run") {
-      status.textContent = ev.state === "start" ? `running: ${ev.cmd}` :
-        `${ev.state}: ${ev.cmd}`;
-      status.className = ev.state === "start" ? "running" : "";
-      return;
-    }
-    const g = svg.querySelector(`.node[data-id="${ev.stage}"]`);
-    if (!g) return;
-    if (ev.state === "running") {
-      g.classList.add("running"); g.classList.remove("done", "failed");
-      status.textContent = `running: ${ev.stage}`;
-      status.className = "running";
-    } else if (ev.state === "done") {
-      g.classList.add("done"); g.classList.remove("running");
-      const detail = Object.entries(ev).filter(([k]) => k !== "id" && k !== "stage" && k !== "state")
-        .map(([k, v]) => `${k}=${v}`).join(" ");
-      g.querySelector(".sub").textContent = detail;
-      status.textContent = `idle — ${ev.stage} done`;
-      status.className = "";
-    } else if (ev.state === "failed") {
-      g.classList.add("failed"); g.classList.remove("running");
-    }
-    // light the edge leaving a finished stage
-    const edge = svg.querySelector(`.edge[data-from="${ev.stage}"]`);
-    if (edge && ev.state === "done") {
-      edge.classList.add("hot");
-      setTimeout(() => edge.classList.remove("hot"), 1600);
-    }
-    // the verify re-proof cycle pulses when a proofread pass lands
-    if (ev.stage === "verify" && ev.state === "done") {
-      const cyc = svg.querySelector(".edge.cycle");
-      if (cyc) {
-        cyc.classList.add("hot");
-        setTimeout(() => cyc.classList.remove("hot"), 1600);
-      }
-    }
-  };
+  es.onmessage = e => handleEvent(JSON.parse(e.data));
+  es.onerror = () => {};   // EventSource reconnects on its own
 }
 
-function renderParams() {
-  const cmd = document.getElementById("cmd").value;
-  const box = document.getElementById("params");
+/* ---- trigger form ---- */
+function renderParams(cmd) {
+  const box = $("params");
   box.innerHTML = "";
   for (const [name, help] of HELP[cmd] || []) {
     const lab = document.createElement("label");
-    lab.innerHTML = `${name}<input name="${name}" placeholder="${help}">
-      <span class="help">${help}</span>`;
+    lab.className = "f";
+    lab.textContent = name.replace("_", " ");
+    const inp = document.createElement("input");
+    inp.dataset.name = name;
+    inp.placeholder = name === "whisper_model" ? "(config default)" : "";
     box.appendChild(lab);
+    box.appendChild(inp);
+    const h = document.createElement("div");
+    h.className = "hint";
+    h.textContent = help;
+    box.appendChild(h);
   }
 }
-
-async function startRun(e) {
-  e.preventDefault();
-  const cmd = document.getElementById("cmd").value;
+$("cmd").onchange = e => renderParams(e.target.value);
+$("trigger").onclick = () => {
   const params = {};
-  document.querySelectorAll("#params input").forEach(i => { if (i.value) params[i.name] = i.value; });
-  const r = await fetch("/api/trigger", {
-    method: "POST", headers: {"Content-Type": "application/json"},
-    body: JSON.stringify({cmd, params})});
-  const j = await r.json();
-  if (!j.started) alert(j.error || "trigger failed");
+  for (const inp of document.querySelectorAll("#params input"))
+    if (inp.value.trim()) params[inp.dataset.name] = inp.value.trim();
+  fetch("/api/trigger", {method: "POST", headers: {"Content-Type": "application/json"},
+                         body: JSON.stringify({cmd: $("cmd").value, params})})
+    .then(r => r.json())
+    .then(j => { if (j.error) $("status").textContent = j.error; });
+};
+
+/* ---- stores explorer + medallion frame ---- */
+function loadStore(slug) {
+  fetch(`/api/store/${encodeURIComponent(slug)}?limit=50`).then(r => r.json()).then(j => {
+    $("storeframe").classList.add("on");
+    const L = j.layers || {};
+    $("layers").innerHTML = `
+      <div class="layer">bronze<b>${L.bronze ?? 0}</b>raw docs</div><span class="arr">→</span>
+      <div class="layer">silver<b>${L.silver_chunks ?? 0}</b>chunks · ${L.silver_classifications ?? 0} cls</div><span class="arr">→</span>
+      <div class="layer">gold<b>${L.gold ?? 0}</b>vectors + FTS</div>`;
+    const recs = $("recs");
+    recs.innerHTML = "";
+    for (const r of j.records) {
+      const d = document.createElement("div");
+      d.textContent = `${r.chunk_id} · ${r.kind}`;
+      d.onclick = () => showRecord(r);
+      recs.appendChild(d);
+    }
+    $("recdetail").classList.remove("on");
+  });
+}
+function showRecord(r) {
+  const rows = [["chunk_id", r.chunk_id], ["kind", r.kind], ["source", r.source],
+                ["title", r.title], ["fixes_count", r.fixes_count],
+                ["parent_id", r.parent_id]];
+  $("recdetail").innerHTML =
+    `<div class="grid">${rows.filter(([, v]) => v != null && v !== "")
+      .map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join("")}</div>` +
+    `<pre>${(r.text || "").replace(/[<>&]/g, c => ({"<": "&lt;", ">": "&gt;", "&": "&amp;"}[c]))}</pre>`;
+  $("recdetail").classList.add("on");
+}
+function loadStores() {
+  fetch("/api/analytics").then(r => r.json()).then(j => {
+    const tb = $("stores");
+    tb.innerHTML = "";
+    if (!j.stores.length) {
+      tb.innerHTML = "<tr><td colspan=3 style='color:var(--muted)'>no stores yet — trigger a run</td></tr>";
+      return;
+    }
+    for (const s of j.stores) {
+      const tr = document.createElement("tr");
+      const kinds = Object.entries(s.kinds || {})
+        .map(([k, n]) => `<span class="pill ${k}">${k}:${n}</span>`).join("");
+      tr.innerHTML = `<td>${s.slug}</td><td>${s.records}</td>` +
+                     `<td>${kinds}${s.fixes ? ` <span class="pill other">fixes:${s.fixes}</span>` : ""}</td>`;
+      tr.onclick = () => {
+        for (const r of tb.children) r.classList.remove("sel");
+        tr.classList.add("sel");
+        loadStore(s.slug);
+      };
+      tb.appendChild(tr);
+    }
+    const sel = $("askbook");
+    sel.innerHTML = "";
+    for (const s of j.stores) {
+      const o = document.createElement("option");
+      o.value = o.textContent = s.slug;
+      sel.appendChild(o);
+    }
+  });
 }
 
-async function loadAnalytics() {
-  const j = await (await fetch("/api/analytics")).json();
-  const tb = document.querySelector("#stores tbody");
-  tb.innerHTML = "";
-  const bookSel = document.getElementById("askbook");
-  bookSel.innerHTML = "";
-  if (!j.stores.length) {
-    tb.innerHTML = "<tr><td colspan=4 style='color:var(--muted)'>no stores yet — trigger a run</td></tr>";
-    return;
+/* ---- ask panel ---- */
+$("askbtn").onclick = () => {
+  const q = $("askq").value.trim();
+  if (!q || !$("askbook").value) return;
+  fetch(`/api/ask?store=${encodeURIComponent($("askbook").value)}&q=${encodeURIComponent(q)}`)
+    .then(r => r.json()).then(j => {
+      $("askres").textContent = j.context || "(no hits)";
+    });
+};
+
+fetch("/api/graph").then(r => r.json()).then(j => { graph = j; drawGraph(); });
+fetch("/api/commands").then(r => r.json()).catch(() => ({commands: []})).then(j => {
+  const sel = $("cmd");
+  for (const c of j.commands || []) {
+    const o = document.createElement("option");
+    o.value = o.textContent = c;
+    sel.appendChild(o);
   }
-  for (const s of j.stores) {
-    const tr = document.createElement("tr");
-    tr.innerHTML = `<td>${s.slug}</td><td>${s.records}</td>
-      <td>${Object.entries(s.kinds).map(([k, v]) => `${k}:${v}`).join(", ")}</td>
-      <td>${s.fixes}</td>`;
-    tr.onclick = () => showStore(s.slug);
-    tb.appendChild(tr);
-    bookSel.add(new Option(s.slug, s.slug));
-  }
-}
-
-async function showStore(slug) {
-  const j = await (await fetch(`/api/store/${slug}`)).json();
-  const det = document.getElementById("detail");
-  det.innerHTML = j.records.map(r =>
-    `<div class="hit"><b>${r.chunk_id}</b> · ${r.kind || "?"} · src=${r.source || "?"}${
-      r.fixes_count ? ` · fixes=${r.fixes_count}` : ""}<pre>${(r.text || "").slice(0, 300)}</pre></div>`
-  ).join("") || "<div class='hit'>no records</div>";
-}
-
-async function askStore() {
-  const q = document.getElementById("askq").value;
-  const book = document.getElementById("askbook").value;
-  const j = await (await fetch(`/api/ask?q=${encodeURIComponent(q)}&book=${book}`)).json();
-  const out = document.getElementById("askres");
-  out.innerHTML = j.hits.map(h =>
-    `<div class="hit"><b>${h.chunk_id}</b> · ${h.kind}<pre>${h.text}</pre></div>`).join("") +
-    `<div class="hit"><b>context the LLM receives</b><pre>${j.context.slice(0, 800)}</pre></div>`;
-}
-
-boot();
+  if (!sel.value && sel.options.length) renderParams(sel.value);
+});
+loadStores();
+streamEvents();
 </script>
 </body>
 </html>
