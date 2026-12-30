@@ -18,7 +18,9 @@ resume without the session that wrote it. Newest handoff notes at the bottom.
 
 ## Process-visibility UI — shipped this session
 
-Design doc: `docs/superpowers/specs/2026-12-29-process-ui-design.md`.
+(The process-UI design doc lived in the repo's superpowers specs;
+removed from the tree during repo hygiene cleanup — the shipped code and
+README section are the source of truth now.)
 
 - [x] Brainstorm + research: SSE is the consensus transport (Windmill, Dagu,
   ZenML, DataFlow); hand-placed SVG beats a layout lib for a fixed 10-node

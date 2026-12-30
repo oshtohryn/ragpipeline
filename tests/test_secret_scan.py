@@ -25,7 +25,7 @@ def test_detects_key_format():
 
 
 def test_detects_personal_path():
-    assert _scan(r"log written to C:/Users/dev/project/run.log")
+    assert _scan(r"log written to C:/Users/someone/project/run.log")
 
 
 def test_detects_anaconda_path():

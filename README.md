@@ -673,8 +673,8 @@ ragstore/               read-only consumer SDK (separate package)
 topics/                 topic manifests (rf-engineer.yaml)
 evals/                  seeded question files (2 stores)
 scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
-docs/                   architecture-diagram.html, LangChain research notes,
-                        superpowers/ design docs + implementation plans
+docs/                   architecture-diagram.html (interactive),
+                        LangChain research notes
 tests/                  280 tests (+ ragstore/tests/ collected by pytest)
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```
