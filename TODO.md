@@ -45,8 +45,11 @@ Design doc: `docs/superpowers/specs/2026-12-29-process-ui-design.md`.
 
 ## Open (candidate next work)
 
-- [ ] Archify diagram does not show the UI surface (bus → server → browser).
-      Add a node when convenient; the dataflow candidate is in `.archify/`.
+- [x] Archify diagram now shows the UI surface: new "Ask & observe" stage
+      with `Ask → LLM context`, `Finish` and `Process UI` nodes
+      (`docs/architecture-diagram.html`, 0 warnings). The book branch
+      (`parse`) is deliberately left out of the diagram — its corridor
+      costs 9 layout warnings; README + live DAG document it instead.
 - [x] `/api/ask` now calls the LLM itself: one call returns `{uk, en}`
       answers over the formatted context; outage degrades to context-only.
       The Finish node marks the session end once the answer renders.
