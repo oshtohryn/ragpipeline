@@ -2,10 +2,23 @@
 
 import os
 
+import pytest
 from fastapi.testclient import TestClient
 
 from ragpipeline.events import EventBus
 from ragpipeline.server import create_app
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_config(tmp_path, monkeypatch):
+    """Fresh checkouts have no config.yaml (gitignored): point the
+    server's config lookup at a minimal temp file so endpoint tests
+    never depend on local setup."""
+    cfg = tmp_path / "cfg.yaml"
+    cfg.write_text(
+        "llm_url: http://127.0.0.1:9/v1\nllm_model: fake\n"
+        "embed_model: fake\ndata_dir: .\n", encoding="utf-8")
+    monkeypatch.setenv("RAGPIPELINE_CONFIG", str(cfg))
 
 
 def _client(bus=None):

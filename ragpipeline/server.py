@@ -29,6 +29,15 @@ from ragpipeline.medallion import gold_store_path
 
 UI_DIR = Path(__file__).parent / "ui"
 
+
+def _load_cfg():
+    """Config for the LLM/embedder endpoints. RAGPIPELINE_CONFIG overrides
+    the default ./config.yaml (tests, alternate deployments)."""
+    import os
+
+    from ragpipeline.config import load_config
+    return load_config(os.environ.get("RAGPIPELINE_CONFIG", "config.yaml"))
+
 # The DAG the UI draws. Cycle edges (verify self-loop) are drawn curved and
 # pulse when their event fires; pending nodes answer "what is left".
 GRAPH = {
@@ -163,8 +172,7 @@ def create_app(bus=None, data_dir=None):
     def analytics():
         root_dir = data_dir
         if root_dir is None:
-            from ragpipeline.config import load_config
-            root_dir = load_config("config.yaml").data_dir
+            root_dir = _load_cfg().data_dir
         root = Path(root_dir)
         stores = []
         if root and root.is_dir():
@@ -192,8 +200,7 @@ def create_app(bus=None, data_dir=None):
         returned alongside the score so a low trust is explainable."""
         root_dir = data_dir
         if root_dir is None:
-            from ragpipeline.config import load_config
-            root_dir = load_config("config.yaml").data_dir
+            root_dir = _load_cfg().data_dir
         out = []
         root = Path(root_dir) if root_dir else None
         if root and root.is_dir():
@@ -224,8 +231,7 @@ def create_app(bus=None, data_dir=None):
         Degrades to an empty graph with an error note when llama-server
         is down; results cached per (store, row count).
         """
-        from ragpipeline.config import load_config
-        cfg = load_config("config.yaml")
+        cfg = _load_cfg()
         root = _safe_slug_root(slug, Path(data_dir or cfg.data_dir))
         if root is None or not (root / "gold" / "store.lance").exists():
             return {"slug": slug, "nodes": [], "edges": []}
@@ -301,9 +307,8 @@ def create_app(bus=None, data_dir=None):
     def store(slug: str, limit: int = 5):
         import lancedb
 
-        from ragpipeline.config import load_config
-        cfg = load_config("config.yaml")
-        root = _safe_slug_root(slug, Path(cfg.data_dir))
+        cfg = _load_cfg()
+        root = _safe_slug_root(slug, Path(data_dir or cfg.data_dir))
         if root is None or not (root / "gold" / "store.lance").exists():
             return {"slug": slug, "records": []}
         db = gold_store_path(root)
@@ -331,16 +336,16 @@ def create_app(bus=None, data_dir=None):
     @app.get("/api/ask")
     def ask(q: str, store: str = "", limit: int = 3):
         """Query → hybrid search → formatted context: the LLM's view."""
-        from ragpipeline.config import load_config
         from ragpipeline.store import build_embedder, format_context
-        cfg = load_config("config.yaml")
+        cfg = _load_cfg()
+        base = Path(data_dir or cfg.data_dir)
         embedder = build_embedder(cfg.embed_model, cfg.embed_url,
                                   cfg.embed_dim, cfg.embed_batch_size)
-        slug = store or _first_store(cfg.data_dir)
+        slug = store or _first_store(base)
         if not slug:
             return {"query": q, "store": None, "hits": [], "context": ""}
         from ragpipeline.store import search_hybrid
-        db = gold_store_path(Path(cfg.data_dir) / slug)
+        db = gold_store_path(base / slug)
         recs = search_hybrid(db, embedder, q, k=limit)
         hits = [{"chunk_id": r.chunk_id, "kind": r.kind,
                  "text": r.text[:400]}
@@ -372,8 +377,7 @@ def create_app(bus=None, data_dir=None):
     def store_raw(slug: str):
         """Original fetched documents (bronze layer): pre-chunk, and for
         video sources pre-verify — what the source actually said."""
-        from ragpipeline.config import load_config
-        base = Path(data_dir or load_config("config.yaml").data_dir)
+        base = Path(data_dir or _load_cfg().data_dir)
         root = _safe_slug_root(slug, base)
         out = []
         if root is not None and (root / "bronze").is_dir():
