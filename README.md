@@ -1,5 +1,11 @@
 # ragpipeline
 
+<p align="center">
+  <img src="docs/architecture-flow.gif" alt="ragpipeline data flow: sources → parse → quality gate → chunk → classify → embed → gold LanceDB store → hybrid search / ask, with the Process UI watching live" width="900">
+  <br>
+  <sub>Animated overview — the full system. <a href="docs/architecture-diagram.html">Open the interactive version</a> (pan, zoom, route tracing).</sub>
+</p>
+
 **A local RAG ingestion pipeline + vector knowledge base.** Point it at
 books (PDF), web pages, site crawls, Stack Exchange
 questions, YouTube transcripts, or local files — it fetches, filters,
