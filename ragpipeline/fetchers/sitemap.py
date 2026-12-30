@@ -4,7 +4,7 @@ import re
 import time
 from urllib.parse import urljoin, urlparse
 
-from ragpipeline.fetchers._common import _http_client
+from ragpipeline.fetchers._common import _get_capped, _http_client
 from ragpipeline.fetchers.url import fetch_url
 from ragpipeline.models import Document
 
@@ -17,13 +17,13 @@ def crawl_site(root_url: str, source: str, max_pages: int = 50,
                delay: float = 1.5, http=None, bronze_root=None) -> list[Document]:
     logging.getLogger("ragpipeline.fetch").info(
         "crawl start: %s (max %d pages)", root_url, max_pages)
-    client = _http_client(http)
+    client = _http_client(http, url=root_url)
     host = urlparse(root_url).netloc
     urls: list[str] = []
 
     # 1. try sitemap.xml
     try:
-        sm = client.get(urljoin(root_url, "sitemap.xml"))
+        sm = _get_capped(client, urljoin(root_url, "sitemap.xml"))
         if sm.status_code == 200 and "<urlset" in sm.text:
             urls = re.findall(r"<loc>\s*([^<\s]+)\s*</loc>", sm.text)
             urls = [u for u in urls if urlparse(u).netloc == host]
@@ -39,7 +39,7 @@ def crawl_site(root_url: str, source: str, max_pages: int = 50,
                           if urlparse(u).netloc == host]
             for c in child_locs[:10]:
                 try:
-                    r2 = client.get(c)
+                    r2 = _get_capped(client, c)
                 except Exception as e:
                     log.warning("child sitemap fetch error %s: %s", c, e)
                     continue
@@ -64,7 +64,7 @@ def crawl_site(root_url: str, source: str, max_pages: int = 50,
         while queue and len(urls) < max_pages:
             u = queue.pop(0)
             try:
-                resp = client.get(u)
+                resp = _get_capped(client, u)
             except Exception as e:
                 logging.getLogger("ragpipeline.fetch").warning(
                     "BFS fetch error %s: %s", u, e)

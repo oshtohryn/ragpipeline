@@ -9,6 +9,7 @@ Layout per source (medallion):
         gold/store.lance   enriched, embedded records (the RAG store)
         run.log            full structured log of the run
 """
+import hashlib
 import json
 import logging
 import os
@@ -74,6 +75,39 @@ def load_stage(root: Path, name: str):
         return None
 
 
+def _docs_fingerprint(documents) -> list[str]:
+    """Order-independent fingerprint of the input document set.
+
+    One hash per document over (doc_id, url, text); sorted so a crawl
+    that returns the same pages in a different order still cache-hits.
+    Any new/changed/removed document changes the fingerprint and
+    invalidates the chunks checkpoint — re-ingesting a source whose
+    fetch grew no longer silently drops the additions.
+    """
+    return sorted(
+        hashlib.sha256(f"{d.doc_id}|{d.url or ''}|{d.text}".encode()
+).hexdigest() for d in documents)
+
+
+def _chunks_fingerprint(chunks) -> list[str]:
+    """Fingerprint of the chunk set a classifications checkpoint belongs
+    to — re-chunking invalidates stale classifications instead of
+    pairing them with the wrong text by position."""
+    return sorted(
+        hashlib.sha256(f"{c.chunk_id}|{c.text}".encode()).hexdigest()
+        for c in chunks)
+
+
+def _file_fingerprint(path: Path) -> str:
+    """Streaming SHA-256 of a file (books: detect content replaced at
+    the same path/slug between runs)."""
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def _reconstruct(cls, data):
     """Rebuild a dataclass from checkpoint JSON, ignoring keys the class
     no longer declares — adding/removing fields never breaks resume on
@@ -110,6 +144,24 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
     setup_logging(root / "run.log")
     run_logger = get_run_logger()
     logger.info("=== book-ingest start: %s -> %s", pdf_path, root)
+
+    # source fingerprint: a PDF replaced at the same path (same slug)
+    # must not resume from checkpoints of the old content. Legacy stores
+    # without a fingerprint are trusted (slug encodes the filename; the
+    # fingerprint is recorded now so future runs can verify).
+    src_fp = _file_fingerprint(pdf_path)
+    saved_fp = load_stage(root, "sourcefp")
+    stale_wipe = saved_fp is not None and saved_fp != src_fp
+    if stale_wipe:
+        logger.warning("[ingest] %s changed since last run — discarding "
+                       "stale stage checkpoints", pdf_path.name)
+        for name in ("parse", "figures", "chunks", "classifications",
+                     "done", "sourcefp"):
+            (silver_stages_dir(root) / f"{name}.json").unlink(missing_ok=True)
+    elif saved_fp is None:
+        logger.info("[ingest] no source fingerprint on file (legacy "
+                    "store) — trusting existing checkpoints")
+    save_stage(root, "sourcefp", src_fp)
 
     if client is None:
         client = LLMClient(config)
@@ -180,11 +232,16 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
 
         @task(name="classify")
         def t_classify(chunks, figures):
+            chunks_fp = _chunks_fingerprint(chunks)
             cached = load_stage(root, "classifications")
-            if cached is not None:
+            saved_fp = load_stage(root, "chunksfp")
+            if cached is not None and saved_fp == chunks_fp:
                 emit("classify", "done", cached=True)
                 logger.info("[classify] checkpoint found, skipping")
                 return [_reconstruct(Classification, c) for c in cached]
+            if cached is not None:
+                logger.warning("[classify] chunks changed since "
+                               "checkpoint — re-classifying")
             emit("classify", "running", chunks=len(chunks))
             logger.info("[classify] classifying %d chunks via %s",
                         len(chunks), config.llm_url)
@@ -193,6 +250,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
                 batch_size=config.classify_batch_size,
                 progress=track(cls_bar, "classify"))
             save_stage(root, "classifications", [asdict(c) for c in cls])
+            save_stage(root, "chunksfp", chunks_fp)
             emit("classify", "done", classified=len(cls), **_llm_metrics(client))
             logger.info("[classify] done: %d classifications", len(cls))
             return cls
@@ -202,7 +260,11 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             db = gold_store_path(root)
             emit("embed", "running")
             logger.info("[store] embedding + writing %s", db)
-            store_records(chunks, cls, embedder, db, figures=figures)
+            # replaced PDF content must not merge with rows of the old
+            # content; an unchanged source keeps merge-by-chunk_id so a
+            # partially failed run can't shrink the store
+            store_records(chunks, cls, embedder, db, figures=figures,
+                          merge=not stale_wipe)
             emit("embed", "done", vectors=len(chunks), **_embed_metrics(embedder, len(chunks)))
             emit("store", "done", records=len(chunks))
             save_stage(root, "done", {"chunks": len(chunks),
@@ -270,8 +332,10 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
 
         @task(name="chunks")
         def t_chunks():
+            docs_fp = _docs_fingerprint(documents)
             cached = load_stage(root, "chunks")
-            if cached is not None:
+            saved_fp = load_stage(root, "docsfp")
+            if cached is not None and saved_fp == docs_fp:
                 emit("chunk", "done", cached=True)
                 logger.info("[chunks] checkpoint found, skipping")
                 # _meta is bookkeeping stored alongside chunks; strip it
@@ -280,6 +344,11 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                                  for c in cached}
                 return ([_reconstruct(Chunk, c) for c in cached],
                         meta_by_chunk)
+            if cached is not None:
+                logger.warning("[chunks] document set changed since "
+                               "checkpoint (%d docs now, %d fingerprinted)"
+                               " — re-chunking",
+                               len(documents), len(saved_fp or []))
             emit("chunk", "running")
             # chunk each document separately so every chunk maps to its
             # source document exactly; renumber chunk_ids globally
@@ -316,6 +385,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             save_stage(root, "chunks",
                        [asdict(c) | {"_meta": meta_by_chunk[c.chunk_id]}
                         for c in chunks])
+            save_stage(root, "docsfp", docs_fp)
             emit("chunk", "done", chunks=len(chunks))
             logger.info("[chunks] done: %d chunks from %d documents",
                         len(chunks), len(documents))
@@ -323,11 +393,16 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
 
         @task(name="classify")
         def t_classify(chunks):
+            chunks_fp = _chunks_fingerprint(chunks)
             cached = load_stage(root, "classifications")
-            if cached is not None:
+            saved_fp = load_stage(root, "chunksfp")
+            if cached is not None and saved_fp == chunks_fp:
                 emit("classify", "done", cached=True)
                 logger.info("[classify] checkpoint found, skipping")
                 return [_reconstruct(Classification, c) for c in cached]
+            if cached is not None:
+                logger.warning("[classify] chunks changed since "
+                               "checkpoint — re-classifying")
             # web/text sources carry no figures; only the PDF path
             # extracts them (stages/figures.py)
             figures: list[Figure] = []
@@ -338,6 +413,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                 batch_size=config.classify_batch_size,
                 progress=track(cls_bar, "classify"))
             save_stage(root, "classifications", [asdict(c) for c in cls])
+            save_stage(root, "chunksfp", chunks_fp)
             emit("classify", "done", classified=len(cls), **_llm_metrics(client))
             logger.info("[classify] done: %d classifications", len(cls))
             return cls
@@ -347,9 +423,15 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             db = gold_store_path(root)
             emit("embed", "running")
             logger.info("[store] embedding + writing %s", db)
+            # refetched documents replace their old rows wholesale: a web
+            # source that shrank must not leave stale chunks behind, while
+            # documents this run didn't fetch keep their rows (merge)
+            replace_urls = {doc.url for doc in documents
+                            if getattr(doc, "url", None)}
             store_records(chunks, cls, embedder, db,
                           meta_by_chunk=meta_by_chunk,
-                          near_threshold=config.dedup_near_threshold)
+                          near_threshold=config.dedup_near_threshold,
+                          replace_sources=replace_urls or None)
             emit("embed", "done", vectors=len(chunks), **_embed_metrics(embedder, len(chunks)))
             emit("store", "done", records=len(chunks))
             save_stage(root, "done", {"chunks": len(chunks),

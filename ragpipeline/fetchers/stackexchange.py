@@ -9,7 +9,7 @@ import time
 from datetime import UTC, datetime
 from urllib.parse import urlencode
 
-from ragpipeline.fetchers._common import _http_client, _now
+from ragpipeline.fetchers._common import _get_capped, _http_client, _now
 from ragpipeline.fetchers.url import extract_html
 from ragpipeline.models import Document
 from ragpipeline.utils import slugify
@@ -36,7 +36,7 @@ def _se_get(client, url: str, params: dict, api_key: str = ""):
     last = None
     for attempt in range(_ATTEMPTS):
         try:
-            resp = client.get(full_url)
+            resp = _get_capped(client, full_url)
             if resp.status_code == 200:
                 data = resp.json()
                 # throttle/quota errors arrive as HTTP 200 with an error

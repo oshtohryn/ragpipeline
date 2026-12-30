@@ -4,18 +4,23 @@ import time
 
 from ragpipeline.config import Config
 from ragpipeline.models import Classification
+from ragpipeline.utils import is_local_url
 
 VALID_KINDS = {"argument", "quote", "concept", "figure", "filler"}
 MAX_ATTEMPTS = 3
 
 
-def _safe_http_client():
-    """httpx client that skips SSL verification (local http endpoint)."""
+def _safe_http_client(base_url: str):
+    """httpx client for the LLM endpoint. SSL verification is skipped only
+    for local/private hosts (plain-http llama-server, broken dev cert
+    stores); a public https endpoint keeps default verification."""
     try:
         import httpx
-        return httpx.Client(verify=False)
     except ImportError:
         return None
+    if is_local_url(base_url):
+        return httpx.Client(verify=False)
+    return httpx.Client()
 
 
 class LLMClient:
@@ -23,10 +28,8 @@ class LLMClient:
         self.config = config
         if transport is None:
             from openai import OpenAI
-            # local llama-server is plain http; verify=False also avoids a
-            # broken Anaconda SSL cert store on this machine
             transport = OpenAI(base_url=config.llm_url, api_key="not-needed",
-                               http_client=_safe_http_client())
+                               http_client=_safe_http_client(config.llm_url))
         self._transport = transport
         # cumulative call metrics for the run (surfaced as stage badges:
         # calls, wall seconds, completion tokens, tokens/second)

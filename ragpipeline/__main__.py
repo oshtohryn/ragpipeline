@@ -26,7 +26,7 @@ from ragpipeline.store import (
 )
 from ragpipeline.utils import slugify
 
-logger = setup_logging(Path("ragpipeline.log"))
+logger = setup_logging(Path("ragpipeline.log"), max_bytes=5_000_000)
 
 
 def _source_slug(url: str) -> str:

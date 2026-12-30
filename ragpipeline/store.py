@@ -62,6 +62,15 @@ class HttpEmbedder:
             data = resp.json()["data"]
             data.sort(key=lambda d: d["index"])  # order by index, not arrival
             out.extend(d["embedding"] for d in data)
+        # L2-normalize to match the local Embedder's contract: stored and
+        # query vectors must be unit-length or cosine-via-dot (and the
+        # 0.97 near-dedup threshold) is meaningless for remote endpoints
+        # that return raw vectors
+        import numpy as np
+        arr = np.asarray(out, dtype="float64")
+        norms = np.linalg.norm(arr, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        out = (arr / norms).tolist()
         self.last_stats = {"texts": len(texts),
                            "secs": round(time.perf_counter() - t0, 2)}
         return out
@@ -197,6 +206,13 @@ def dedup_records(records: list[Record], vectors: list[list[float]],
     import numpy as np
     arr = (np.asarray(vectors, dtype="float64") if vectors
            else np.zeros((0, 0)))
+    if arr.size:
+        # dot == cosine only for unit vectors; normalize defensively so a
+        # non-normalizing embedder can't make every record look like a
+        # near-duplicate of the first one
+        norms = np.linalg.norm(arr, axis=1, keepdims=True)
+        norms[norms == 0] = 1.0
+        arr = arr / norms
     kept: list[int] = []
     seen: set[str] = set()
     for i, rec in enumerate(records):
@@ -225,7 +241,8 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
                   meta: dict | None = None,
                   meta_by_chunk: dict | None = None,
                   near_threshold: float | None = None,
-                  merge: bool = True) -> None:
+                  merge: bool = True,
+                  replace_sources: set[str] | None = None) -> None:
     """meta: one {source, source_url, collected_at} for all records.
 
     meta_by_chunk: optional {chunk_id: meta} for per-chunk source metadata
@@ -236,6 +253,11 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
     survive) instead of replacing the whole table — a flaky fetch that
     returns fewer records no longer shrinks the store. merge=False
     restores replace semantics.
+    replace_sources: in merge mode, existing rows whose ``source_url``
+    is in this set are dropped before merging — an authoritative refetch
+    of those documents replaces their old rows even when the new fetch
+    returns fewer chunks (a web source that shrank no longer leaves
+    stale rows behind). Rows from other documents survive untouched.
     """
     figures = figures or []
     by_id = {c.chunk_id: c for c in chunks}
@@ -276,6 +298,14 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         # shrinks the store). Old rows pass through _row_to_record so
         # tables written before the rich-metadata columns merge cleanly.
         old_rows = db.open_table(TABLE).to_arrow().to_pylist()
+        if replace_sources:
+            before = len(old_rows)
+            old_rows = [r for r in old_rows
+                        if r.get("source_url") not in replace_sources]
+            dropped = before - len(old_rows)
+            if dropped:
+                log.info("[store] replaced %d stale rows of refetched "
+                         "sources", dropped)
         by_id = {r["chunk_id"]: r for r in rows}
         kept = 0
         for old in old_rows:
@@ -337,6 +367,25 @@ def _build_where(filters: dict | None) -> str | None:
     return " AND ".join(parts)
 
 
+def _check_dim(table, vec, where: str) -> None:
+    """Raise ValueError unless the query vector matches the store's width.
+
+    A store built with one embedding model queried through another
+    silently returns meaningless distances (or LanceDB errors); failing
+    fast here names the mismatch instead. Mirrors ragstore's guard.
+    """
+    try:
+        field = table.schema.field("vector")
+        expected = field.type.list_size
+    except Exception:
+        return  # schema introspection unavailable; skip the guard
+    if expected and len(vec) != expected:
+        raise ValueError(
+            f"{where}: query vector is {len(vec)}-dim but the store was "
+            f"built with {expected}-dim embeddings — point embed_model at "
+            f"the model that created the store, or rebuild it")
+
+
 def search(db_path: Path, embedder, query: str, k: int = 8,
            with_distance: bool = False, filters: dict | None = None):
     """Vector search one store.
@@ -351,6 +400,7 @@ def search(db_path: Path, embedder, query: str, k: int = 8,
         return []
     table = db.open_table(TABLE)
     vec = embedder.embed([query])[0]
+    _check_dim(table, vec, f"search {db_path}")
     # keep LanceDB's vector-similarity order; classification score is
     # metadata about the chunk, not a measure of relevance to the query
     q = table.search(vec).limit(k)
@@ -468,6 +518,7 @@ def search_hybrid(db_path: Path, embedder, query: str, k: int = 8,
         return []
     table = db.open_table(TABLE)
     vec = embedder.embed([query])[0]
+    _check_dim(table, vec, f"hybrid search {db_path}")
     where = _build_where(filters)
 
     def _vector_rows() -> list:

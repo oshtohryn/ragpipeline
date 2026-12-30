@@ -5,6 +5,7 @@ import logging
 import httpx
 import lancedb
 import pyarrow as pa
+import pytest
 from lancedb.schema import vector as ldb_vector
 
 from ragpipeline.models import Chunk, Classification, Record
@@ -429,6 +430,49 @@ def test_empty_batch_dim_from_vector_dim_attribute(tmp_path):
     assert getattr(vec_type, "list_size", None) == 8
 
 
+class WrongDimEmbedder:
+    """Same shape as FakeEmbedder but 16-dim — simulates querying a
+    store built with another embedding model."""
+
+    model_name = "fake16"
+    vector_dim = 16
+
+    def embed(self, texts):
+        out = []
+        for t in texts:
+            h = hashlib.sha1(t.encode()).digest()
+            out.append([b / 255.0 for b in (h * 2)[:16]])
+        return out
+
+
+def test_search_raises_on_dimension_mismatch(tmp_path):
+    db = tmp_path / "store.lance"
+    store_records([_chunk(0, "skin depth and conductor losses")],
+                  [_cls(0, "concept", 0.9, "skin depth explanation")],
+                  FakeEmbedder(), db)
+    with pytest.raises(ValueError, match="dim"):
+        search(db, WrongDimEmbedder(), "skin depth", k=2)
+
+
+def test_search_hybrid_raises_on_dimension_mismatch(tmp_path):
+    db = tmp_path / "store.lance"
+    store_records([_chunk(0, "skin depth and conductor losses")],
+                  [_cls(0, "concept", 0.9, "skin depth explanation")],
+                  FakeEmbedder(), db)
+    with pytest.raises(ValueError, match="dim"):
+        search_hybrid(db, WrongDimEmbedder(), "skin depth", k=2)
+
+
+def test_search_dim_guard_passes_on_match(tmp_path):
+    # sanity: the guard must not fire when widths agree
+    db = tmp_path / "store.lance"
+    store_records([_chunk(0, "skin depth and conductor losses")],
+                  [_cls(0, "concept", 0.9, "skin depth explanation")],
+                  FakeEmbedder(), db)
+    hits = search(db, FakeEmbedder(), "skin depth", k=2)
+    assert len(hits) == 1
+
+
 def test_http_embedder_posts_and_parses():
     import json
     seen = {}
@@ -446,7 +490,9 @@ def test_http_embedder_posts_and_parses():
     vecs = emb.embed(["a", "b"])
     assert seen["url"] == "http://fake/v1/embeddings"
     assert seen["body"] == {"model": "nomic-embed", "input": ["a", "b"]}
-    assert vecs == [[0.1, 0.2], [0.3, 0.4]]
+    # vectors come back L2-normalized (Embedder contract)
+    assert vecs[0] == pytest.approx([0.4472135954999579, 0.8944271909999159])
+    assert vecs[1] == pytest.approx([0.6, 0.8])
     assert emb.vector_dim == 2
 
 
@@ -469,7 +515,9 @@ def test_http_embedder_sorts_by_index():
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     emb = HttpEmbedder("http://fake/v1", "m", dim=2, client=client)
-    assert emb.embed(["a", "b"]) == [[0.1, 0.2], [0.3, 0.4]]
+    vecs = emb.embed(["a", "b"])
+    assert vecs[0] == pytest.approx([0.4472135954999579, 0.8944271909999159])
+    assert vecs[1] == pytest.approx([0.6, 0.8])
 
 
 def test_http_embedder_empty_short_circuits():
@@ -499,6 +547,47 @@ def test_store_records_merges_by_chunk_id(tmp_path):
     assert set(rows) == {"b-c00000", "b-c00001", "b-c00002"}
     assert rows["b-c00000"]["text"] == "alpha v2"   # new batch wins
     assert rows["b-c00002"]["text"] == "gamma"      # stale survivor kept
+
+
+def test_store_records_replace_sources_drops_stale_rows(tmp_path):
+    """A refetched document that shrank replaces its old rows wholesale;
+    rows of documents this run didn't fetch survive untouched."""
+    db = tmp_path / "store.lance"
+    meta_a = {f"b-c{i:05d}": {"source_url": "https://a.example/p"}
+              for i in range(3)}
+    meta_b = {f"b-c{i:05d}": {"source_url": "https://b.example/q"}
+              for i in (3, 4)}
+    store_records([_chunk(i, f"doc text {i}") for i in range(5)],
+                  [_cls(i, "concept", 0.9, f"s{i}") for i in range(5)],
+                  FakeEmbedder(), db,
+                  meta_by_chunk={**meta_a, **meta_b})
+    # refetch: a.example/p now returns one chunk (the source shrank)
+    store_records([_chunk(0, "alpha revised")],
+                  [_cls(0, "concept", 0.9, "s0")],
+                  FakeEmbedder(), db,
+                  meta_by_chunk={"b-c00000": {"source_url": "https://a.example/p"}},
+                  replace_sources={"https://a.example/p"})
+    rows = {r["chunk_id"]: r for r in _rows(db)}
+    assert set(rows) == {"b-c00000", "b-c00003", "b-c00004"}
+    assert rows["b-c00000"]["text"] == "alpha revised"
+    assert rows["b-c00003"]["source_url"] == "https://b.example/q"
+
+
+def test_store_records_without_replace_sources_keeps_merge(tmp_path):
+    """No replace_sources → plain merge-by-chunk_id: stale survivors of
+    the same URL are kept (flaky-fetch protection unchanged)."""
+    db = tmp_path / "store.lance"
+    meta = {f"b-c{i:05d}": {"source_url": "https://a.example/p"}
+            for i in range(3)}
+    store_records([_chunk(i, f"doc text {i}") for i in range(3)],
+                  [_cls(i, "concept", 0.9, f"s{i}") for i in range(3)],
+                  FakeEmbedder(), db, meta_by_chunk=meta)
+    store_records([_chunk(0, "alpha revised")],
+                  [_cls(0, "concept", 0.9, "s0")],
+                  FakeEmbedder(), db,
+                  meta_by_chunk={"b-c00000": {"source_url": "https://a.example/p"}})
+    rows = _rows(db)
+    assert len(rows) == 3
 
 
 def test_store_records_merge_off_replaces(tmp_path):

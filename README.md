@@ -77,7 +77,7 @@ flowchart TB
     end
 
     subgraph GOLD["③ medallion gold store — data/<slug>/gold/"]
-        S[("chunks.lance · figures.lance<br/>22 metadata cols + vector + FTS index<br/>re-ingest merges on chunk_id, never replaces")]:::gold
+        S[("chunks.lance · figures.lance<br/>22 metadata cols + vector + FTS index<br/>re-ingest merges on chunk_id; a replaced PDF replaces the store")]:::gold
     end
 
     subgraph QRY["④ query — the search ladder"]
@@ -111,7 +111,10 @@ Five stages, checkpointed (books): `parse → figures → chunks → classify
 → store`. Web sources skip parse/figures — their fetchers already
 produced text. Every stage writes a checkpoint file under
 `data/<slug>/silver/stages/`, so **kill and re-run at any time** and
-completed stages are skipped.
+completed stages are skipped. Checkpoints are self-validating: fingerprint
+files (`docsfp` / `chunksfp` / `sourcefp`) record what each stage consumed,
+so a changed input — new pages in a re-crawl, a replaced PDF — invalidates
+downstream stages instead of silently resuming stale ones.
 
 ## How this vector DB works
 
@@ -146,8 +149,10 @@ Design choices worth stealing:
   `data/<slug>/gold/store.lance`. Re-ingesting one source touches
   exactly that store — rows merge by `chunk_id` (the new batch wins on
   overlap, records the fetch didn't return survive), so a flaky fetch
-  can't shrink a store; corrupt stores are skipped individually. `search
-  --all` merges across stores by true vector distance.
+  can't shrink a store; corrupt stores are skipped individually. A book
+  PDF *replaced* at the same path is the exception: its stages and store
+  are discarded wholesale (stale rows of the old content would otherwise
+  linger). `search --all` merges across stores by true vector distance.
 - **Classify on ingest, not at query time.** A local LLM labels every
   chunk `argument | quote | concept | figure` with a confidence score
   and writes a one-line summary. Search results then arrive pre-ranked
@@ -269,7 +274,9 @@ Every source gets `data/<slug>/`:
 data/<slug>/
   bronze/            raw fetched content (HTML/JSON snapshots, .raw files)
   silver/stages/     processed checkpoints (parse/figures/chunks/
-                     classifications/done .json) — resume works from here
+                     classifications/done .json) + input fingerprints
+                     (docsfp/chunksfp/sourcefp .json) — resume works from
+                     here and re-runs stages whose input changed
   gold/figures/      extracted figure images (books)
   gold/store.lance   enriched records: classified, embedded, datestamped
   run.log            structured log of the run
@@ -546,7 +553,20 @@ python scripts/eval_retrieval.py en-wikipedia-org --k 8 --fail-under 0.5
 ```
 
 Stale chunk_ids (after a re-ingest) score as misses with a warning —
-never a crash. Two eval files ship with the repo, and
+never a crash.
+
+The companion **answer-quality** harness scores what the consumer model
+actually says, over the same question files: retrieve → answer from context
+only → an LLM judge rates `faithful` (claims grounded in context) and
+`relevant` (answers the question), gating on mean faithfulness:
+
+```bash
+python scripts/eval_answer.py en-wikipedia-org --k 8 --fail-under 0.5
+```
+
+This one needs a live LLM server (it *is* the answer under test); a dead
+server or an unparseable judge scores that question 0 instead of crashing
+the run. Two eval files ship with the repo, and
 `tests/test_eval.py` runs the whole harness (metrics, stale-reference
 handling, `main()` report + exit code) against a fake-embedder store on
 every pytest run, so a regression in `search_hybrid` or the harness
@@ -643,7 +663,7 @@ stores where recall is already 0.875–1.0 at k=8.
 ## Tests & repo hygiene
 
 ```bash
-.venv/Scripts/python -m pytest -q           # 293 tests, no network/LLM needed
+.venv/Scripts/python -m pytest -q           # 313 tests, no network/LLM needed
 ```
 
 Tests use fake HTTP transports and fake embedders throughout — the
@@ -689,10 +709,11 @@ ragpipeline/            the ingestion package
 ragstore/               read-only consumer SDK (separate package)
 topics/                 topic manifests (rf-engineer.yaml)
 evals/                  seeded question files (2 stores)
-scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
+scripts/                eval_retrieval.py · eval_answer.py ·
+                        bench_classify.py · secret_scan.py
 docs/                   architecture-diagram.html (interactive),
                         LangChain research notes
-tests/                  293 tests (+ ragstore/tests/ collected by pytest)
+tests/                  313 tests (+ ragstore/tests/ collected by pytest)
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```
 
@@ -701,13 +722,19 @@ example/                sample book PDF for `ingest` (gitignored, 33 MB)
 Observed or deliberate — not bugs, but the next upgrades:
 
 - **Vector dimension is fixed at 1024** (bge-m3) at table creation;
-  switching embedding models requires re-ingest. (`embed_dim` covers
-  remote embedders; a per-store dimension check is still open.)
+  switching embedding models requires re-ingest. Search now *detects* a
+  mismatched embedder and raises instead of returning garbage distances —
+  but the fix is still a re-ingest.
 - **Single GPU slot** — llama-server and the embedding model contend;
   ingest and search don't run concurrently well on one card.
-- **No source-quality view yet** — "chances of bad info from a particular
-  source" (per-source trust/accuracy stats) is ledgered in `TODO.md`.
-- **Metrics are output-only** — node sub-lines show chars/fixes/hits, not
-  cost (tokens/s, embed throughput, LLM latency); also open in `TODO.md`.
-- **No entity/relation graph yet** — clickable LanceDB entities with their
-  sources is the largest open piece of work (`TODO.md`).
+- **Judge-based evals are LLM-dependent** — `eval_answer.py` gates on a
+  local judge model; scores shift if you swap it (pin one for comparisons).
+
+Shipped since the last roadmap pass (details in the sections above and in
+`TODO.md`'s iteration log): per-source quality view (`/api/quality`),
+stage metrics (LLM calls, tokens/s, vectors/s on node sub-lines), entity
+co-occurrence graph (`/api/entities/{slug}`), embedding-dimension guard,
+fingerprint-validated incremental ingest, the answer-quality eval
+harness (`scripts/eval_answer.py`), and per-URL row replacement on
+refetch — a web source that shrinks no longer leaves stale rows behind
+while documents outside the batch keep their merge protection.

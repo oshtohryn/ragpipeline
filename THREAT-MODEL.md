@@ -81,9 +81,14 @@ and one tenant. Tests, scripts, docs and `data/` do not ship; `ragpipeline/` and
 - invariants:
   - I1 Every fetched source passes the quality gate (`min_chars`, language filter)
     before chunking. Enforced: `ragpipeline/flow.py` (gate call), `ragpipeline/config.py` `Config.min_chars`.
-  - I2 The HTTP client bounds every fetch by timeout (no response-size
-    cap yet — a hostile host can still stream an unbounded body). Enforced:
-    `ragpipeline/fetchers/_common.py` `_http_client`.
+  - I2 The HTTP client bounds every fetch by timeout, and every response
+    body is capped at 50 MB (`_get_capped` streams in chunks and raises on
+    overflow) — a hostile host cannot stream an unbounded body into memory.
+    Enforced: `ragpipeline/fetchers/_common.py` `_http_client`, `_get_capped`.
+  - I3 TLS is verified for every fetched URL except loopback/private hosts
+    (local-first dev servers); public https keeps httpx's default checks.
+    Enforced: `ragpipeline/fetchers/_common.py` `_http_client(url=...)`,
+    shared `ragpipeline/utils.py` `is_local_url`.
 - sinks: text into the chunker and store; slug/dir names derived from urls
 
 ### S2 classify & summarize prompts
@@ -140,6 +145,10 @@ and one tenant. Tests, scripts, docs and `data/` do not ship; `ragpipeline/` and
     explicit timeouts (`socket_timeout`, `HF_HUB_ETAG_TIMEOUT`).
   - I11 The UI holds no LLM of its own: answers come from the operator's
     llama-server over HTTP and degrade to context-only on outage.
+  - I12 Store-slug path params are contained in `data_dir`: encoded slashes
+    never match a route; single-segment traversal (`..`) and symlink escapes
+    resolve to empty/404 shapes. Enforced: `ragpipeline/server.py`
+    `_safe_slug_root`.
 - sinks: spawned child processes, SSE streams, LanceDB reads for the store
   explorer and ask panel
 
@@ -147,4 +156,7 @@ and one tenant. Tests, scripts, docs and `data/` do not ship; `ragpipeline/` and
 
 - G1 A row is written to the gold store only after chunking, classification and
   embedding all succeed for it; resume reconstructs checkpoints by schema, not position.
-  Enforced: `ragpipeline/flow.py` (`_reconstruct`, stage loop).
+  Enforced: `ragpipeline/flow.py` (`_reconstruct`, stage loop).- G2 TLS to the LLM endpoint is verified by default; verification is skipped
+  only for loopback/private hosts (the local-first llama-server). A public
+  `llm_url` keeps httpx's default certificate checks.
+  Enforced: `ragpipeline/llm.py` (`_is_local_url`, `_safe_http_client`).

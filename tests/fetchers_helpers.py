@@ -1,9 +1,15 @@
 """Fake HTTP layer for fetcher tests: no real network."""
+import json
+from contextlib import contextmanager
 
 
 class FakeResponse:
     def __init__(self, status_code=200, text="", json_data=None, url=""):
         self.status_code = status_code
+        # json-only responses also carry their bytes: _get_capped streams
+        # the body and re-parses it, so iter_bytes must not be empty
+        if json_data is not None and not text:
+            text = json.dumps(json_data)
         self.text = text
         self._json = json_data
         self.url = url
@@ -13,6 +19,12 @@ class FakeResponse:
         if self._json is None:
             raise ValueError("no json")
         return self._json
+
+    def iter_bytes(self, chunk_size=65536):
+        """Chunked body — the shape _get_capped consumes via client.stream."""
+        data = self.text.encode("utf-8")
+        for i in range(0, len(data), chunk_size):
+            yield data[i:i + chunk_size]
 
 
 class FakeHTTP:
@@ -31,6 +43,10 @@ class FakeHTTP:
         if self.default is not None:
             return self.default
         return FakeResponse(404, "not found")
+
+    @contextmanager
+    def stream(self, method, url, **kw):
+        yield self.get(url, **kw)
 
 
 ARTICLE_HTML = """<html><head><title>Skin Depth Explained</title></head>

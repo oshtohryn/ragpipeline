@@ -98,6 +98,23 @@ TRIGGER_PARAMS = {
 }
 
 
+def _safe_slug_root(slug: str, base: Path) -> Path | None:
+    """Resolve ``base/<slug>`` only when the slug cannot escape it.
+
+    Defense in depth against path traversal through URL parameters: the
+    server is loopback-only, but a hostile page or local process must not
+    read arbitrary directories through these endpoints (symlinks included,
+    via resolve())."""
+    if not slug or "/" in slug or "\\" in slug or ".." in slug:
+        return None
+    root = (base / slug).resolve()
+    try:
+        root.relative_to(base.resolve())
+    except ValueError:
+        return None
+    return root
+
+
 def create_app(bus=None, data_dir=None):
     bus = _default_bus if bus is None else bus
     app = FastAPI(title="ragpipeline process UI")
@@ -209,8 +226,8 @@ def create_app(bus=None, data_dir=None):
         """
         from ragpipeline.config import load_config
         cfg = load_config("config.yaml")
-        root = Path(data_dir or cfg.data_dir) / slug
-        if not (root / "gold" / "store.lance").exists():
+        root = _safe_slug_root(slug, Path(data_dir or cfg.data_dir))
+        if root is None or not (root / "gold" / "store.lance").exists():
             return {"slug": slug, "nodes": [], "edges": []}
         import lancedb
         rows = lancedb.connect(str(gold_store_path(root))) \
@@ -286,14 +303,14 @@ def create_app(bus=None, data_dir=None):
 
         from ragpipeline.config import load_config
         cfg = load_config("config.yaml")
-        db = gold_store_path(Path(cfg.data_dir) / slug)
-        if not (Path(cfg.data_dir) / slug / "gold" / "store.lance").exists():
+        root = _safe_slug_root(slug, Path(cfg.data_dir))
+        if root is None or not (root / "gold" / "store.lance").exists():
             return {"slug": slug, "records": []}
+        db = gold_store_path(root)
         table = lancedb.connect(str(db)).open_table("chunks")
         rows = table.to_arrow().to_pylist()[:limit]
         keep = ("chunk_id", "kind", "source", "title", "text", "fixes_count",
                 "parent_id", "score")
-        root = Path(cfg.data_dir) / slug
         bronze_dir = root / "bronze"
         n_bronze = (sum(1 for p in bronze_dir.rglob("*") if p.is_file())
                     if bronze_dir.exists() else 0)
@@ -356,14 +373,14 @@ def create_app(bus=None, data_dir=None):
         """Original fetched documents (bronze layer): pre-chunk, and for
         video sources pre-verify — what the source actually said."""
         from ragpipeline.config import load_config
-        root = Path(data_dir or load_config("config.yaml").data_dir) \
-            / slug / "bronze"
+        base = Path(data_dir or load_config("config.yaml").data_dir)
+        root = _safe_slug_root(slug, base)
         out = []
-        if root.is_dir():
-            for p in sorted(root.rglob("*")):
+        if root is not None and (root / "bronze").is_dir():
+            for p in sorted((root / "bronze").rglob("*")):
                 if p.is_file():
                     text = p.read_text(encoding="utf-8", errors="replace")
-                    out.append({"path": str(p.relative_to(root)),
+                    out.append({"path": str(p.relative_to(root / "bronze")),
                                 "chars": len(text), "text": text[:4000]})
         return {"slug": slug, "raw": out}
 

@@ -230,3 +230,21 @@ def test_entities_degrade_without_llm(monkeypatch, tmp_path):
     c = TestClient(create_app(bus=EventBus(), data_dir=tmp_path))
     j = c.get("/api/entities/s1").json()
     assert j["nodes"] == [] and "LLM unavailable" in j["error"]
+
+
+def test_slug_traversal_is_rejected(tmp_path):
+    """URL-supplied slugs cannot escape the data dir (loopback-only server,
+    but defense in depth). Encoded slashes never match a route (404);
+    single-segment '..' reaches the handler and the guard empties it."""
+    from ragpipeline.server import _safe_slug_root
+
+    assert _safe_slug_root("..", tmp_path) is None
+    assert _safe_slug_root("../x", tmp_path) is None
+    assert _safe_slug_root("ok-slug", tmp_path) == (tmp_path / "ok-slug").resolve()
+
+    c = TestClient(create_app(bus=EventBus(), data_dir=tmp_path))
+    r1 = c.get("/api/store/..%2f..%2fetc")
+    assert r1.status_code == 404 or r1.json().get("records") == []
+    assert c.get("/api/entities/%2e%2e").json()["nodes"] == []
+    r3 = c.get("/api/store/..%2f..%2fetc/raw")
+    assert r3.status_code == 404 or r3.json().get("raw") == []

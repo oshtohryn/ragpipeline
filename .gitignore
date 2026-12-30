@@ -19,6 +19,7 @@ config.yaml
 *.log
 ingest-run.log
 ragpipeline.log
+ragpipeline.log.*
 
 # local scratch
 notes.md

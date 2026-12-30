@@ -5,6 +5,7 @@
 - idempotent: repeated setup does not duplicate handlers
 """
 import logging
+import logging.handlers
 import sys
 from pathlib import Path
 
@@ -12,8 +13,14 @@ _FORMAT = "%(asctime)s | %(levelname)-7s | %(name)s | %(message)s"
 
 
 def setup_logging(log_path: Path, name: str = "ragpipeline",
-                  level: int = logging.INFO) -> logging.Logger:
-    """Configure (or reuse) the pipeline logger; returns it."""
+                  level: int = logging.INFO, max_bytes: int = 0) -> logging.Logger:
+    """Configure (or reuse) the pipeline logger; returns it.
+
+    max_bytes > 0 switches the file handler to a rotating one (2 backups)
+    — for long-lived global logs like ragpipeline.log that would otherwise
+    grow without bound across CLI invocations. Per-run run.log files keep
+    the plain handler (they are bounded by the run itself).
+    """
     logger = logging.getLogger(name)
     logger.setLevel(level)
     logger.propagate = False
@@ -34,7 +41,11 @@ def setup_logging(log_path: Path, name: str = "ragpipeline",
                 logger.removeHandler(h)
                 h.close()
     if not have_file:
-        fh = logging.FileHandler(log_path, encoding="utf-8")
+        if max_bytes > 0:
+            fh = logging.handlers.RotatingFileHandler(
+                log_path, maxBytes=max_bytes, backupCount=2, encoding="utf-8")
+        else:
+            fh = logging.FileHandler(log_path, encoding="utf-8")
         fh.setFormatter(logging.Formatter(_FORMAT))
         logger.addHandler(fh)
 

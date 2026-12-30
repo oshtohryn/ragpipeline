@@ -228,3 +228,42 @@ def test_fetch_file_missing_path_raises_guardrail(tmp_path):
     from ragpipeline.guardrails import GuardrailError
     with pytest.raises(GuardrailError):
         fetch_file(tmp_path / "nope.md")
+
+
+def test_http_client_verify_scope(monkeypatch):
+    """Public URLs keep TLS verification; only loopback/private hosts skip
+    it (local-first dev servers). Injected http= clients bypass the policy."""
+    import httpx
+
+    from ragpipeline.fetchers import _common
+
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    _common._http_client(url="https://example.com/page")
+    assert seen["verify"] is True
+    seen.clear()
+    _common._http_client(url="http://127.0.0.1:8080/x")
+    assert seen["verify"] is False
+
+
+def test_get_capped_ok_and_overflow():
+    """_get_capped materialises a duck-typed response and raises when the
+    body exceeds the cap — a hostile host cannot stream unbounded bytes."""
+    from ragpipeline.fetchers._common import _get_capped
+    from tests.fetchers_helpers import FakeHTTP, FakeResponse
+
+    http = FakeHTTP(routes={"https://ok/page": FakeResponse(200, "hello body")})
+    resp = _get_capped(http, "https://ok/page", max_bytes=100)
+    assert resp.status_code == 200 and resp.text == "hello body"
+
+    evil = FakeHTTP(routes={"https://evil/big": FakeResponse(200, "x" * 500)})
+    try:
+        _get_capped(evil, "https://evil/big", max_bytes=10)
+        raise AssertionError("expected ValueError")
+    except ValueError as e:
+        assert "exceeds 10 bytes" in str(e)

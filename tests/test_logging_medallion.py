@@ -43,6 +43,21 @@ def test_ensure_layout_creates_medallion_tree(tmp_path):
     assert (root / "gold" / "figures").is_dir()
 
 
+def test_setup_logging_rotation(tmp_path):
+    # the global CLI log (max_bytes > 0) rotates instead of growing
+    # without bound across invocations; per-run logs keep the plain handler
+    logger = setup_logging(tmp_path / "global.log",
+                           name="ragpipeline.test3", max_bytes=400)
+    for i in range(50):
+        logger.info("padding record %03d %s", i, "x" * 60)
+    for h in logger.handlers:
+        h.flush()
+    assert (tmp_path / "global.log.1").exists()      # rotated at least once
+    current = (tmp_path / "global.log").read_text(encoding="utf-8")
+    assert len(current) < 700                        # bounded by max_bytes
+    assert "padding record 049" in current           # logging continued
+
+
 def test_setup_logging_switches_run_log(tmp_path):
     # collect opens a run.log per source on the shared logger; the old
     # file handler must be closed, not accumulated, or every log ends up

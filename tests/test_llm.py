@@ -142,3 +142,36 @@ def test_stats_stay_empty_when_every_attempt_fails():
     with pytest.raises(RuntimeError):
         client.chat_json("sys", "usr")
     assert client.stats_summary() == {}   # no completed call: nothing to report
+
+
+def test_is_local_url():
+    from ragpipeline.utils import is_local_url
+    assert is_local_url("http://127.0.0.1:9931/v1")
+    assert is_local_url("http://localhost:8080")
+    assert is_local_url("https://[::1]:8080/v1")
+    assert is_local_url("http://192.168.1.5:9931")
+    assert is_local_url("http://10.0.0.2/v1")
+    assert not is_local_url("https://api.openai.com/v1")
+    assert not is_local_url("https://llm.example.com/v1")
+    assert not is_local_url("not a url")
+
+
+def test_safe_http_client_verify_scope(monkeypatch):
+    """Local hosts skip TLS verification (plain-http llama-server);
+    public endpoints keep httpx's default verification."""
+    import httpx
+
+    from ragpipeline import llm as llm_mod
+
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            seen.update(kwargs)
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    llm_mod._safe_http_client("http://127.0.0.1:9931/v1")
+    assert seen == {"verify": False}
+    seen.clear()
+    llm_mod._safe_http_client("https://api.openai.com/v1")
+    assert seen == {}   # default verification kept

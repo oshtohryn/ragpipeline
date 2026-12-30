@@ -17,12 +17,28 @@ class FakeClient:
 
     def chat_json(self, system, user, max_tokens=300):
         self.calls += 1
+        # batch prompts expect a JSON array keyed by passage number —
+        # mirroring the real contract keeps _parse_batch from falling
+        # back to one call per chunk (which would inflate .calls)
+        import re
+        m = re.search(r"analyzing (\d+) passages", user)
+        if m:
+            return [{"n": i + 1, "kind": "concept", "score": 0.8,
+                     "summary": "synthetic summary"}
+                    for i in range(int(m.group(1)))]
         return {"kind": "concept", "score": 0.8, "summary": "synthetic summary"}
 
 
 def _config(tmp_path):
     return Config(llm_url="http://fake/v1", llm_model="m",
                   embed_model="fake", data_dir=tmp_path / "data")
+
+
+# comfortably above min_chars=200 so the web quality filter keeps it
+PAD = ("padding text that keeps this document comfortably above the "
+       "two-hundred-character quality filter minimum for web sources, "
+       "repeated here once more so every test document clears the gate "
+       "with room to spare and no language detection surprises")
 
 
 def _pdf(tmp_path):
@@ -232,17 +248,22 @@ def test_cli_ingest_url_guardrail_rejects_bad_url(tmp_path, capsys):
 
 def test_run_source_resume_with_meta_checkpoint(tmp_path):
     # regression: chunks.json stores _meta per chunk; resuming must not
-    # pass _meta into Chunk.__init__
+    # pass _meta into Chunk.__init__. Checkpoints carry the doc/chunk
+    # fingerprints now, so a verified resume hits both caches (zero LLM
+    # calls) and the checkpointed summary survives.
     import json as _json
 
-    from ragpipeline.flow import run_source
-    from ragpipeline.models import Document
+    from ragpipeline.flow import _chunks_fingerprint, _docs_fingerprint, run_source
+    from ragpipeline.models import Chunk, Document
 
     cfg = _config(tmp_path)
     data_dir = tmp_path / "data"
     slug = "resume-src"
     root = data_dir / slug / "silver" / "stages"
     root.mkdir(parents=True)
+    doc = Document(doc_id="d", source=slug, title="t",
+                   text=PAD + " checkpointed content.",
+                   collected_at="2026-12-07")
     chunk = {"chunk_id": f"{slug}-c00000", "book": slug,
              "text": "resume path chunk text long enough to be valid",
              "page_start": 1, "page_end": 1, "heading": "",
@@ -254,20 +275,135 @@ def test_run_source_resume_with_meta_checkpoint(tmp_path):
            "summary": "resumed summary"}
     (root / "classifications.json").write_text(_json.dumps([cls]),
                                                encoding="utf-8")
+    (root / "docsfp.json").write_text(
+        _json.dumps(_docs_fingerprint([doc])), encoding="utf-8")
+    (root / "chunksfp.json").write_text(
+        _json.dumps(_chunks_fingerprint(
+            [Chunk(chunk_id=chunk["chunk_id"], book=slug, text=chunk["text"],
+                   page_start=1, page_end=1, heading="")])),
+        encoding="utf-8")
 
-    run_source([Document(doc_id="d", source=slug, title="t",
-                         text="irrelevant, checkpointed — this text is "
-                              "long enough to pass the guardrail minimum "
-                              "and the two-hundred-character quality "
-                              "filter that source-ingest now applies",
-                         collected_at="2026-12-07")],
-               cfg, data_dir, slug,
-               client=FakeClient(), embedder=FakeEmbedder())
+    client = FakeClient()
+    run_source([doc], cfg, data_dir, slug,
+               client=client, embedder=FakeEmbedder())
 
     hits = search(data_dir / slug / "gold" / "store.lance", FakeEmbedder(),
                   "resumed summary", k=3)
     assert len(hits) == 1
     assert hits[0].source == slug
+    assert client.calls == 0   # both checkpoints verified → no LLM calls
+
+
+def test_run_source_picks_up_new_documents(tmp_path):
+    """Regression: re-running a source whose fetch grew must add the new
+    documents — the chunks checkpoint used to swallow them silently."""
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    doc1 = Document(doc_id="d1", source="grow-src", title="one",
+                    text=PAD + " first document about grounding.",
+                    url="https://test/grow/1", collected_at="2026-12-30")
+    doc2 = Document(doc_id="d2", source="grow-src", title="two",
+                    text=PAD + " second document about matching.",
+                    url="https://test/grow/2", collected_at="2026-12-30")
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    client = FakeClient()
+    run_source([doc1], cfg, data_dir, "grow-src", client=client,
+               embedder=FakeEmbedder())
+    hits = search(data_dir / "grow-src" / "gold" / "store.lance",
+                  FakeEmbedder(), "synthetic summary", k=10)
+    assert len(hits) == 1
+
+    run_source([doc1, doc2], cfg, data_dir, "grow-src", client=client,
+               embedder=FakeEmbedder())
+    hits = search(data_dir / "grow-src" / "gold" / "store.lance",
+                  FakeEmbedder(), "synthetic summary", k=10)
+    assert len(hits) == 2      # the new document made it into the store
+    assert client.calls == 2   # classify re-ran on the changed set
+
+
+def test_run_source_legacy_checkpoint_reruns_chunks(tmp_path):
+    """A chunks checkpoint without a document fingerprint cannot be
+    verified — it must not silently swallow a changed document set."""
+    import json as _json
+
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    slug = "legacy-src"
+    root = data_dir / slug / "silver" / "stages"
+    root.mkdir(parents=True)
+    stale = {"chunk_id": f"{slug}-c00000", "book": slug,
+             "text": "stale checkpoint text from an older document set",
+             "page_start": 1, "page_end": 1, "heading": "",
+             "_meta": {"source": slug}}
+    (root / "chunks.json").write_text(_json.dumps([stale]),
+                                      encoding="utf-8")
+    (root / "classifications.json").write_text(
+        _json.dumps([{"chunk_id": f"{slug}-c00000", "kind": "concept",
+                      "score": 0.5, "summary": "stale summary"}]),
+        encoding="utf-8")
+
+    doc = Document(doc_id="d1", source=slug, title="t",
+                   text=PAD + " fresh document content.",
+                   collected_at="2026-12-30")
+    run_source([doc], cfg, data_dir, slug, client=FakeClient(),
+               embedder=FakeEmbedder())
+
+    hits = search(data_dir / slug / "gold" / "store.lance", FakeEmbedder(),
+                  "synthetic summary", k=10)
+    assert len(hits) == 1
+    assert hits[0].summary != "stale summary"      # re-classified
+    assert "fresh document" in hits[0].text        # re-chunked
+
+
+def test_run_source_unchanged_docs_skip_llm(tmp_path):
+    """Identical document set twice → both checkpoints verified-hit;
+    the LLM is not called a second time."""
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    doc = Document(doc_id="d1", source="stable-src", title="t",
+                   text=PAD + " stable content.", url="https://test/s/1",
+                   collected_at="2026-12-30")
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    client = FakeClient()
+    for _ in range(2):
+        run_source([doc], cfg, data_dir, "stable-src", client=client,
+                   embedder=FakeEmbedder())
+    assert client.calls == 1
+
+
+def test_ingest_pdf_change_discards_stages(tmp_path):
+    """A PDF replaced at the same path (same slug) must not resume from
+    stale checkpoints of the old content, and its store must be replaced
+    rather than merged with rows of the old book."""
+    pdf = _pdf(tmp_path)
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    run_ingest(pdf, cfg, data_dir, client=FakeClient(),
+               embedder=FakeEmbedder())
+    stages = data_dir / "tiny" / "silver" / "stages"
+    assert (stages / "sourcefp.json").exists()
+
+    make_pdf(tmp_path / "tiny.pdf", [
+        {"text": "CHAPTER TWO\nZEBRASTRIP impedance matching networks and "
+                 "harmonic balance simulation dominate this replacement "
+                 "chapter about entirely different subject matter than "
+                 "the first one ever discussed."},
+    ])
+    client2 = FakeClient()
+    run_ingest(tmp_path / "tiny.pdf", cfg, data_dir, client=client2,
+               embedder=FakeEmbedder())
+    hits = search(data_dir / "tiny" / "gold" / "store.lance",
+                  FakeEmbedder(), "synthetic summary", k=10)
+    assert any("ZEBRASTRIP" in h.text for h in hits)
+    assert not any("skin depth" in h.text for h in hits)  # replaced, merged
+    assert client2.calls >= 1   # classify re-ran on the new content
 
 
 def _search_cli_env(tmp_path, monkeypatch):
@@ -390,6 +526,46 @@ def test_run_source_carries_rich_metadata(tmp_path):
     assert h.tags == ["matching", "lma"]
     assert h.thread_id == "abc123"
     assert h.language == "en"
+
+
+def test_run_source_refetched_url_replaces_its_rows(tmp_path):
+    """A second run over a subset of URLs replaces exactly those rows:
+    the refetched document's old chunks are gone even though chunk ids
+    renumber, and documents not in the batch survive the merge."""
+    from ragpipeline.flow import run_source
+    from ragpipeline.models import Document
+
+    def doc(doc_id, url, text):
+        return Document(doc_id=doc_id, source="test-src", title=url,
+                        author="a", posted_at=None, tags=[], thread_id=None,
+                        language="en", text=text, url=url,
+                        collected_at="2026-12-09")
+
+    pad = "padding sentence to clear the web quality filter. " * 6
+    cfg = _config(tmp_path)
+    data_dir = tmp_path / "data"
+    store = data_dir / "test-src" / "gold" / "store.lance"
+    run_source([doc("d1", "https://t/a", "alpha page about matching " + pad),
+                doc("d2", "https://t/b", "beta page about grounding " + pad)],
+               cfg, data_dir, "test-src",
+               client=FakeClient(), embedder=FakeEmbedder())
+    # refetch only url-a with revised content; url-b is not in the batch
+    run_source([doc("d1", "https://t/a", "alpha revised page " + pad)],
+               cfg, data_dir, "test-src",
+               client=FakeClient(), embedder=FakeEmbedder())
+
+    rows = _store_rows(store)
+    urls = sorted(r["source_url"] for r in rows)
+    assert urls == ["https://t/a", "https://t/b"]   # a: 1 row, not 2
+    revised = [r for r in rows if r["source_url"] == "https://t/a"][0]
+    assert "revised" in revised["text"]
+
+
+def _store_rows(db_path):
+    import lancedb
+
+    from ragpipeline.store import TABLE
+    return lancedb.connect(str(db_path)).open_table(TABLE).to_arrow().to_pylist()
 
 
 def test_run_source_quality_opt_out(tmp_path):

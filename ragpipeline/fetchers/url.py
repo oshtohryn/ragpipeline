@@ -1,5 +1,5 @@
 """Fetchers for single web pages and local files."""
-from ragpipeline.fetchers._common import _http_client, _now
+from ragpipeline.fetchers._common import _get_capped, _http_client, _now
 from ragpipeline.guardrails import GuardrailError
 from ragpipeline.models import Document
 from ragpipeline.utils import slugify
@@ -90,10 +90,10 @@ def fetch_url(url: str, source: str, http=None, bronze_root=None) -> Document:
     """
     import logging
     log = logging.getLogger("ragpipeline.fetch")
-    client = _http_client(http)
+    client = _http_client(http, url=url)
     log.info("fetching %s", url)
     try:
-        resp = client.get(url)
+        resp = _get_capped(client, url)
     except Exception as e:
         raise RuntimeError(f"fetch error for {url}: {e}") from e
     if resp.status_code != 200:
