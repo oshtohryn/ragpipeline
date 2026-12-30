@@ -43,28 +43,63 @@ cloud, no API keys (except an optional free Stack Exchange key).
 ## Architecture at a glance
 
 ```mermaid
-flowchart LR
-  subgraph ING["ingest — per source, checkpointed"]
-    F["fetchers<br/>book PDF · url · crawl · SE · youtube"]
-      --> Q{"quality gate<br/>min_chars · lingua · SHA-256 dedup"}
-    F -. video .-> VT["speech-to-text + proofread verify<br/>faster-whisper · llama-server fixes"]
-    VT --> Q
-    Q --> C["chunker<br/>paragraph / window + overlap"]
-    C --> CL["classify & summarize<br/>local llama-server · batched prompts"]
-    CL --> E["embedder<br/>bge-m3 · batched vectors"]
-    E --> S[("gold store.lance<br/>22 metadata cols + vector + FTS index")]
-  end
-  subgraph QR["query — the search ladder"]
-    S --> V["vector or hybrid RRF top-k"]
-    V --> R["cross-encoder rerank (opt)"]
-    R --> X["small-to-big expand<br/>--expand N (opt)"]
-    X --> CTX["format_context<br/>injection-hygiene blocks → consumer model"]
-  end
+flowchart TB
+    classDef bronze fill:#7c2d12,stroke:#fb923c,color:#ffedd5
+    classDef silver fill:#334155,stroke:#94a3b8,color:#f1f5f9
+    classDef gold   fill:#713f12,stroke:#facc15,color:#fef9c3
+    classDef llm    fill:#134e4a,stroke:#2dd4bf,color:#ccfbf1
+    classDef ui     fill:#4c1d95,stroke:#a78bfa,color:#ede9fe
+    classDef gate   fill:#1e293b,stroke:#64748b,color:#e2e8f0
+
+    subgraph SRC["① sources — anything with text"]
+        direction LR
+        b["📕 book PDF<br/>ingest --book X"]:::bronze
+        w["🌐 URL / sitemap<br/>ingest-url · crawl"]:::bronze
+        s["💬 Stack Exchange<br/>ingest-stackexchange"]:::bronze
+        v["🎬 YouTube / video<br/>ingest-youtube · ingest-video"]:::bronze
+    end
+
+    subgraph ING["② pipeline — Prefect tasks, checkpointed, kill & re-run safe"]
+        direction TB
+        P["parse<br/>PyMuPDF blocks · trafilatura · yt-dlp"]:::bronze
+        G{"quality gate<br/>min_chars · lingua · SHA-256 dedup"}:::gate
+        C["chunk<br/>paragraphs + small-to-big windows<br/>child -sNNN carries parent_text"]:::silver
+        K["classify & summarize<br/>argument | quote | concept | figure<br/>batched — 1 LLM call per N passages"]:::silver
+        V2["verify — video only<br/>drop ungrounded lines · fixes_count++"]:::silver
+        E["embed<br/>bge-m3 (or remote HTTP) · batched"]:::silver
+        L[("🧠 LLM<br/>llama-server / Ollama")]:::llm
+    end
+
+    subgraph GOLD["③ medallion gold store — data/<slug>/gold/"]
+        S[("chunks.lance · figures.lance<br/>22 metadata cols + vector + FTS index<br/>re-ingest merges on chunk_id, never replaces")]:::gold
+    end
+
+    subgraph QRY["④ query — the search ladder"]
+        direction LR
+        H["hybrid RRF top-k<br/>(vector-only fallback)"]:::gold
+        R["cross-encoder rerank<br/>--rerank (opt)"]:::gold
+        X["small-to-big expand<br/>--expand N (opt)"]:::gold
+        CTX["format_context<br/>injection-hygiene blocks"]:::gold
+    end
+
+    A["🔎 search / ask<br/>python -m ragpipeline search …"]:::ui
+    UI["🖥️ Process UI — python -m ragpipeline ui<br/>live stages · SSE · trigger runs from browser"]:::ui
+
+    b & w & s --> P
+    v --> P
+    v -. speech-to-text .-> G
+    P --> G --> C --> K --> E --> S
+    K -.-> L
+    V2 -.-> L
+    C -. video .-> V2 -.-> E
+    S --> H --> R --> X --> CTX --> A
+    UI -. "SSE /api/events · POST /api/trigger" .-> ING
 ```
 
-The interactive, dual-theme version of this diagram — pan, zoom and
-stage-by-stage trace animation included — lives in
-[docs/architecture-diagram.html](docs/architecture-diagram.html).
+Colors follow the medallion: **orange** = raw intake, **slate** =
+curated stages, **gold** = what you query. The interactive, dual-theme
+version — pan, zoom and stage-by-stage trace animation included — lives
+in [docs/architecture-diagram.html](docs/architecture-diagram.html).
 
 Five stages, checkpointed (books): `parse → figures → chunks → classify
 → store`. Web sources skip parse/figures — their fetchers already
