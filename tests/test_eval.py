@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-import eval_retrieval as ev  # noqa: E402
+import eval_retrieval as ev
 
 
 def test_metrics():
@@ -32,9 +32,8 @@ def test_load_questions_bad_line(tmp_path):
 
 def test_evaluate_on_tmp_store(tmp_path):
     """End-to-end: store two chunks with FTS, then evaluate one question."""
-    import lancedb
-    from tests.test_store import FakeEmbedder, _chunk, _cls
     from ragpipeline.store import store_records
+    from tests.test_store import FakeEmbedder, _chunk, _cls
 
     db_path = tmp_path / "store.lance"
     chunks = [_chunk(0, "skin depth describes current crowding near the surface"),
@@ -53,8 +52,8 @@ def test_evaluate_on_tmp_store(tmp_path):
 
 def test_evaluate_missing_chunk_ids_are_misses(tmp_path):
     """Stale eval files: relevant ids that no longer exist score as misses."""
-    from tests.test_store import FakeEmbedder, _chunk, _cls
     from ragpipeline.store import store_records
+    from tests.test_store import FakeEmbedder, _chunk, _cls
 
     db_path = tmp_path / "store.lance"
     chunks = [_chunk(0, "only chunk about impedance matching")]
@@ -71,8 +70,8 @@ def test_eval_main_end_to_end(tmp_path, monkeypatch, capsys):
     prints the report, exits 0 at fail-under 0 — the harness itself is
     covered by CI without a model or corpus."""
     from ragpipeline import __main__ as cli
-    from tests.test_store import FakeEmbedder, _chunk, _cls
     from ragpipeline.store import store_records
+    from tests.test_store import FakeEmbedder, _chunk, _cls
 
     monkeypatch.setattr(cli, "build_embedder", lambda *a, **k: FakeEmbedder())
     slug_dir = tmp_path / "data" / "mini"

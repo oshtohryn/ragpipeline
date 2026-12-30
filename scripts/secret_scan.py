@@ -49,7 +49,7 @@ PATTERNS = [
 # values that are obviously placeholders, not secrets
 ALLOWLIST = re.compile(
     r"""(?i)not[-_]?needed|your[-_]?(api[-_]?)?key|xxx|placeholder|example|
-    changeme|dummy|fake|test|none|null|<.*>|\{\{.*\}\}|\$\{.*\}""", re.X)
+    changeme|dummy|fake|test|none|null|<.*>|\{\{.*\}\}|\$\{.*\}""", re.VERBOSE)
 
 
 def iter_files(scan_all: bool):

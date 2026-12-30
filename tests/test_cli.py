@@ -16,9 +16,9 @@ def _doc():
 
 
 def test_cli_ingest_stackexchange(tmp_path, monkeypatch):
-    from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.stackexchange as se_mod
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
 
     calls = {}
 
@@ -56,9 +56,9 @@ def test_cli_ingest_stackexchange(tmp_path, monkeypatch):
 
 
 def test_cli_ingest_stackexchange_no_docs(tmp_path, monkeypatch, capsys):
-    from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.stackexchange as se_mod
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
 
     monkeypatch.setattr(se_mod, "fetch_stackexchange",
                         lambda *a, **kw: [])
@@ -74,9 +74,9 @@ def test_cli_ingest_stackexchange_no_docs(tmp_path, monkeypatch, capsys):
     assert "no" in capsys.readouterr().out.lower()
 
 def test_cli_ingest_youtube_channel(tmp_path, monkeypatch):
-    from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.youtube as yt_mod
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
 
     calls = {}
     monkeypatch.setattr(yt_mod, "fetch_youtube",
@@ -96,9 +96,9 @@ def test_cli_ingest_youtube_channel(tmp_path, monkeypatch):
 
 
 def test_cli_ingest_youtube_url_slug(tmp_path, monkeypatch):
-    from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.youtube as yt_mod
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
 
     calls = {}
     monkeypatch.setattr(yt_mod, "fetch_youtube",
@@ -142,8 +142,7 @@ def test_build_embedder_cached_and_warm(monkeypatch):
 
 
 def test_build_embedder_remote_cached(monkeypatch):
-    from ragpipeline.store import (HttpEmbedder, Embedder, _EMBEDDERS,
-                                   build_embedder)
+    from ragpipeline.store import _EMBEDDERS, Embedder, HttpEmbedder, build_embedder
     _EMBEDDERS.clear()
     e1 = build_embedder("nomic-embed", "http://fake/v1", 768)
     e2 = build_embedder("nomic-embed", "http://fake/v1", 768)
@@ -161,9 +160,9 @@ def test_build_embedder_remote_cached(monkeypatch):
 
 
 def test_cli_ingest_stackexchange_delay_passed_through(tmp_path, monkeypatch):
-    from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.stackexchange as se_mod
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
 
     calls = {}
 
@@ -187,6 +186,7 @@ def test_main_reconfigures_streams_for_unicode(tmp_path, monkeypatch):
     """Windows consoles default to cp1252 — main() must switch stdout and
     stderr to UTF-8 before anything prints (summaries contain Ω, –, …)."""
     import sys as _sys
+
     from ragpipeline import __main__ as cli
 
     calls = []
@@ -224,9 +224,9 @@ def test_source_slug_includes_path():
 
 
 def test_cli_ingest_youtube_handle_url_slug(tmp_path, monkeypatch):
-    from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.youtube as yt_mod
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
 
     calls = {}
     monkeypatch.setattr(yt_mod, "fetch_youtube",
@@ -248,9 +248,10 @@ def test_zero_doc_commands_return_false(tmp_path, monkeypatch, capsys):
     # cmd_collect counts a False return as a failure: a source that
     # fetched nothing must not report "ok"
     import argparse
-    from ragpipeline import __main__ as cli
+
     import ragpipeline.fetchers.sitemap as sm_mod
     import ragpipeline.fetchers.youtube as yt_mod
+    from ragpipeline import __main__ as cli
 
     monkeypatch.setattr(sm_mod, "crawl_site", lambda *a, **kw: [])
     monkeypatch.setattr(yt_mod, "fetch_youtube", lambda **kw: [])
@@ -271,10 +272,10 @@ def test_zero_doc_commands_return_false(tmp_path, monkeypatch, capsys):
 
 def test_cli_ingest_video(tmp_path, monkeypatch):
     """A folder input ingests only video files; verify fixes flow to the doc."""
-    from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.video as vid_mod
-    import ragpipeline.stages.verify as ver_mod
     import ragpipeline.flow as flow_mod
+    import ragpipeline.stages.verify as ver_mod
+    from ragpipeline import __main__ as cli
     vids = tmp_path / "videos"
     vids.mkdir()
     (vids / "a talk.mp4").write_bytes(b"x")
@@ -308,10 +309,10 @@ def test_cli_ingest_video(tmp_path, monkeypatch):
 def test_cli_ingest_youtube_stt_flag(tmp_path, monkeypatch):
     """--stt switches youtube from captions to whisper over downloaded
     audio: fetch gets stt_model and the DAG lights the stt path."""
-    from ragpipeline import __main__ as cli
     import ragpipeline.fetchers.youtube as yt_mod
     import ragpipeline.flow as flow_mod
     import ragpipeline.llm as llm_mod
+    from ragpipeline import __main__ as cli
 
     calls = {}
     monkeypatch.setattr(yt_mod, "fetch_youtube",

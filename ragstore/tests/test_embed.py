@@ -2,9 +2,9 @@ import json
 
 import httpx
 import pytest
+from ragstore.errors import EmbedError
 
 from ragstore import HttpEmbedder
-from ragstore.errors import EmbedError
 
 
 def _client(handler):

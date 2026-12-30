@@ -101,6 +101,7 @@ def test_list_targets_sleeps_between_metadata_calls(monkeypatch):
     # calls keeps the channel scrape polite
     import sys
     import types
+
     import ragpipeline.fetchers.youtube as yt
 
     slept = []
@@ -136,6 +137,7 @@ def test_list_targets_caps_per_target(monkeypatch):
     # first collect run)
     import sys
     import types
+
     import ragpipeline.fetchers.youtube as yt
 
     monkeypatch.setattr(yt.time, "sleep", lambda s: None)

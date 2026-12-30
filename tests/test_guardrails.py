@@ -1,7 +1,10 @@
 import pytest
 
 from ragpipeline.guardrails import (
-    GuardrailError, validate_url, validate_document, validate_config,
+    GuardrailError,
+    validate_config,
+    validate_document,
+    validate_url,
 )
 
 
@@ -46,8 +49,9 @@ def test_validate_document_accepts_good():
 
 
 def test_validate_config_rejects_bad_llm_url():
-    from ragpipeline.config import Config
     from pathlib import Path
+
+    from ragpipeline.config import Config
     cfg = Config(llm_url="herp-derp", llm_model="m",
                  embed_model="e", data_dir=Path("."))
     with pytest.raises(GuardrailError):
@@ -55,8 +59,9 @@ def test_validate_config_rejects_bad_llm_url():
 
 
 def test_validate_config_accepts_good():
-    from ragpipeline.config import Config
     from pathlib import Path
+
+    from ragpipeline.config import Config
     cfg = Config(llm_url="http://127.0.0.1:9931/v1", llm_model="m",
                  embed_model="e", data_dir=Path("."))
     validate_config(cfg)  # no raise

@@ -1,7 +1,10 @@
 """Quality filters: content hashing, language detection, doc filtering."""
 from ragpipeline.models import Document
 from ragpipeline.quality import (
-    content_hash, detect_language, filter_documents, normalize_text,
+    content_hash,
+    detect_language,
+    filter_documents,
+    normalize_text,
 )
 
 EN_DOC = ("Skin effect is the tendency of alternating current to distribute "

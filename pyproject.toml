@@ -46,5 +46,22 @@ package = true
 # local second package, installed editable for ragstore/ tests
 ragstore = { path = "ragstore", editable = true }
 
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+# Conservative set: pyflakes + pycodestyle essentials + import order.
+# Deliberately NOT selected: BLE001/S110 (blind except / try-except-pass)
+# — the event bus, log mirror and stdout pump must never sink a run, and
+# fetchers retry through broad catches; each site is commented in place.
+select = ["F", "E4", "E7", "E9", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# flow.py must repair SSL_CERT_FILE before prefect/httpx reads it at import
+"ragpipeline/flow.py" = ["E402"]
+# conftests extend sys.path before importing siblings; tests group imports mid-file
+"ragstore/tests/conftest.py" = ["E402"]
+"tests/test_chunk.py" = ["E402"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests", "ragstore/tests"]

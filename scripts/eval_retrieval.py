@@ -60,6 +60,7 @@ def _detect_mode(db_path: Path) -> str:
     """'hybrid' when the table has an FTS/INVERTED index, else 'vector'."""
     try:
         import lancedb
+
         from ragpipeline.store import TABLE
         db = lancedb.connect(str(db_path))
         if TABLE not in db.table_names():
@@ -144,6 +145,7 @@ def _known_chunk_ids(store_path: Path) -> set[str] | None:
     """All chunk_ids in the store (for stale-reference warnings); None on error."""
     try:
         import lancedb
+
         from ragpipeline.store import TABLE
         db = lancedb.connect(str(store_path))
         if TABLE not in db.table_names():
@@ -183,9 +185,9 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
-    from ragpipeline.config import load_config
     # imported from the CLI module so tests can monkeypatch it
     from ragpipeline.__main__ import build_embedder
+    from ragpipeline.config import load_config
 
     cfg = load_config(args.config)
     data_dir = Path(args.data_dir or cfg.data_dir)

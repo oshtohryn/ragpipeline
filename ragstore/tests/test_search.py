@@ -1,11 +1,10 @@
 import lancedb
-import pyarrow as pa
 import pytest
-
 from helpers import Fake8
-from ragstore import open_store
 from ragstore.errors import EmbeddingDimensionError, StoreError
 from ragstore.store import _build_where
+
+from ragstore import open_store
 
 
 class _WrongDim:

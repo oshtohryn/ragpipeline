@@ -1,9 +1,9 @@
 """Shared fetcher helpers: UTC timestamps + one httpx client factory."""
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 
 def _now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _http_client(http=None, timeout: float = 60.0):

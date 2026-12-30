@@ -1,5 +1,4 @@
 import os
-import sys
 from pathlib import Path
 
 # keep Prefect's state inside the repo and off the network during tests

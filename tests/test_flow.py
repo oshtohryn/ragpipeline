@@ -1,6 +1,5 @@
 import json
 from dataclasses import asdict
-from pathlib import Path
 
 import pytest
 
@@ -9,7 +8,6 @@ from ragpipeline.flow import run_ingest
 from ragpipeline.models import Page
 from ragpipeline.store import search
 from tests.fixtures import make_pdf
-from tests.test_llm import FakeTransport, _resp
 from tests.test_store import FakeEmbedder
 
 
@@ -83,8 +81,8 @@ def test_ingest_cli_runs(tmp_path, monkeypatch):
         f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
         f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
 
-    from ragpipeline import __main__ as cli
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
 
     # flow.py binds LLMClient at import; patch it there
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
@@ -158,8 +156,8 @@ def test_ingest_file_cli(tmp_path, monkeypatch):
         f"llm_url: http://fake/v1\nllm_model: m\nembed_model: fake\n"
         f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
 
-    from ragpipeline import __main__ as cli
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
 
     class FakeEmbedderFactory:
@@ -173,8 +171,8 @@ def test_ingest_file_cli(tmp_path, monkeypatch):
 
 
 def test_search_all_merges_stores(tmp_path, monkeypatch, capsys):
-    from ragpipeline import __main__ as cli
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
     from ragpipeline.flow import run_source
     from ragpipeline.models import Document
 
@@ -236,6 +234,7 @@ def test_run_source_resume_with_meta_checkpoint(tmp_path):
     # regression: chunks.json stores _meta per chunk; resuming must not
     # pass _meta into Chunk.__init__
     import json as _json
+
     from ragpipeline.flow import run_source
     from ragpipeline.models import Document
 
@@ -273,8 +272,8 @@ def test_run_source_resume_with_meta_checkpoint(tmp_path):
 
 def _search_cli_env(tmp_path, monkeypatch):
     """Ingest one md file via the CLI and return (cli, cfg_path)."""
-    from ragpipeline import __main__ as cli
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
 
     class FakeEmbedderFactory:
@@ -335,6 +334,7 @@ def test_cli_search_hybrid_config_key_default_off(tmp_path, monkeypatch, capsys)
 def test_run_source_transcript_dispatch(tmp_path):
     """chunk_hint='transcript' routes through chunk_transcript."""
     import json as _json
+
     from ragpipeline.flow import run_source
     from ragpipeline.models import Document
 
@@ -419,8 +419,8 @@ def test_run_source_quality_opt_out(tmp_path):
 
 
 def test_cli_search_prints_title_and_author(tmp_path, monkeypatch, capsys):
-    from ragpipeline import __main__ as cli
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
     from ragpipeline.models import Document
 
     monkeypatch.setattr(flow_mod, "LLMClient", lambda cfg: FakeClient())
@@ -456,9 +456,9 @@ def test_cli_search_rerank_model_reorders(tmp_path, monkeypatch, capsys):
     import hashlib
     import math
 
-    from ragpipeline import __main__ as cli
     import ragpipeline.flow as flow_mod
     import ragpipeline.store as store_mod
+    from ragpipeline import __main__ as cli
     from ragpipeline.models import Document
 
     class NormFakeEmbedder:
@@ -521,8 +521,8 @@ def test_cli_search_all_dedupes_across_stores(tmp_path, monkeypatch, capsys):
     import hashlib
     import math
 
-    from ragpipeline import __main__ as cli
     import ragpipeline.flow as flow_mod
+    from ragpipeline import __main__ as cli
     from ragpipeline.models import Document
 
     class NormFakeEmbedder:

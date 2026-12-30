@@ -1,8 +1,7 @@
 import json
 
-import pytest
-
 from helpers import Fake8
+
 from ragstore import cli
 
 

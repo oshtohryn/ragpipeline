@@ -34,16 +34,22 @@ from ragpipeline.guardrails import validate_config, validate_document
 from ragpipeline.llm import LLMClient
 from ragpipeline.logging_setup import setup_logging
 from ragpipeline.medallion import (
-    ensure_layout, gold_figures_dir, gold_store_path, silver_stages_dir,
+    ensure_layout,
+    gold_figures_dir,
+    gold_store_path,
+    silver_stages_dir,
 )
 from ragpipeline.models import Chunk, Classification, Figure, Page
-from ragpipeline.store import build_embedder, store_records
 from ragpipeline.stages.chunk import (
-    chunk_document, chunk_pages, chunk_transcript, small_to_big,
+    chunk_document,
+    chunk_pages,
+    chunk_transcript,
+    small_to_big,
 )
 from ragpipeline.stages.classify import classify_and_rank
 from ragpipeline.stages.figures import extract_figures
 from ragpipeline.stages.parse import parse_pdf
+from ragpipeline.store import build_embedder, store_records
 from ragpipeline.utils import slugify
 
 logger = logging.getLogger("ragpipeline")

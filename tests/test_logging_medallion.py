@@ -1,8 +1,7 @@
 import logging
-from pathlib import Path
 
 from ragpipeline.logging_setup import setup_logging
-from ragpipeline.medallion import ensure_layout, bronze_path
+from ragpipeline.medallion import bronze_path, ensure_layout
 
 
 def test_setup_logging_writes_run_log(tmp_path):

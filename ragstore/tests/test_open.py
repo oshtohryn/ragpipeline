@@ -1,7 +1,7 @@
 import pytest
-
-from ragstore import open_store, Record
 from ragstore.errors import StoreError
+
+from ragstore import Record, open_store
 
 
 def test_open_store_slug_medallion(medallion_store, tmp_path):

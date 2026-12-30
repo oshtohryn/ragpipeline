@@ -169,6 +169,7 @@ def create_app(bus=None, data_dir=None):
     @app.get("/api/store/{slug}")
     def store(slug: str, limit: int = 5):
         import lancedb
+
         from ragpipeline.config import load_config
         cfg = load_config("config.yaml")
         db = gold_store_path(Path(cfg.data_dir) / slug)

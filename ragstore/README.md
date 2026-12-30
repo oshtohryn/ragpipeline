@@ -11,9 +11,9 @@ via any OpenAI-compatible embeddings endpoint or your own callable.
 
 ```bash
 # from a consumer project (editable / path install)
-pip install -e ./ragstore
+pip install -e /path/to/ragpipeline-repo/ragstore
 # or with uv
-uv add ragstore --editable ./ragstore
+uv add ragstore --editable /path/to/ragpipeline-repo/ragstore
 ```
 
 ## Python API
@@ -22,8 +22,8 @@ uv add ragstore --editable ./ragstore
 from ragstore import open_store, HttpEmbedder
 
 s = open_store("en-wikipedia-org")                    # slug under ./data
-# or: open_store("rf-book", data_dir="./data")
-# or: open_store("./data/wiki/gold/store.lance")
+# or: open_store("rf-book", data_dir="/path/to/ragpipeline-repo/data")
+# or: open_store("/path/to/ragpipeline-repo/data/wiki/gold/store.lance")
 
 # lexical search — zero ML deps, works out of the box (FTS index)
 hits = s.search("skin effect", k=5)

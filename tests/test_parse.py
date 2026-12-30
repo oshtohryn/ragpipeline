@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from ragpipeline.stages.parse import parse_pdf
 from tests.fixtures import make_pdf

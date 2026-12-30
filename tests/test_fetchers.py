@@ -1,6 +1,6 @@
 
-from ragpipeline.fetchers.url import fetch_url
 from ragpipeline.fetchers.sitemap import crawl_site
+from ragpipeline.fetchers.url import fetch_url
 from tests.fetchers_helpers import ARTICLE_HTML, FakeHTTP, FakeResponse
 
 

@@ -16,9 +16,14 @@ from ragpipeline.config import load_config
 from ragpipeline.events import emit
 from ragpipeline.guardrails import GuardrailError, validate_url
 from ragpipeline.logging_setup import setup_logging
-from ragpipeline.medallion import ensure_layout, gold_store_path
-from ragpipeline.store import (build_embedder, expand_context,
-                               format_context, search, search_hybrid)
+from ragpipeline.medallion import ensure_layout
+from ragpipeline.store import (
+    build_embedder,
+    expand_context,
+    format_context,
+    search,
+    search_hybrid,
+)
 from ragpipeline.utils import slugify
 
 logger = setup_logging(Path("ragpipeline.log"))
@@ -52,7 +57,6 @@ def cmd_ingest(args):
 def cmd_ingest_url(args):
     from ragpipeline.fetchers.url import fetch_url
     from ragpipeline.flow import run_source
-    from ragpipeline.models import Document
     cfg = load_config(args.config)
     url = validate_url(args.url)
     embedder = build_embedder(cfg.embed_model, cfg.embed_url, cfg.embed_dim,
@@ -95,7 +99,8 @@ def cmd_crawl(args):
 
 def cmd_ingest_stackexchange(args):
     from ragpipeline.fetchers.stackexchange import (
-        fetch_stackexchange, se_slug,
+        fetch_stackexchange,
+        se_slug,
     )
     from ragpipeline.flow import run_source
     cfg = load_config(args.config)
@@ -122,6 +127,7 @@ def cmd_ingest_stackexchange(args):
 
 def cmd_ingest_youtube(args):
     import re as _re
+
     from ragpipeline.fetchers.youtube import fetch_youtube
     from ragpipeline.flow import run_source
     from ragpipeline.utils import slugify
@@ -430,7 +436,9 @@ def main(argv=None):
         # and log records mirror into the bus so the UI log pane sees them
         _events.STDOUT_MODE = True
         import logging
-        from ragpipeline.events import BusLogHandler, bus as _bus
+
+        from ragpipeline.events import BusLogHandler
+        from ragpipeline.events import bus as _bus
         for name in ("ragpipeline", "prefect"):
             lg = logging.getLogger(name)
             if not any(isinstance(h, BusLogHandler) for h in lg.handlers):

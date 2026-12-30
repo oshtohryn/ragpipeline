@@ -1,16 +1,17 @@
 """Stack Exchange fetcher — FakeHTTP only, no network."""
 import json
+from datetime import UTC, datetime
 
 import pytest
-from datetime import datetime, timezone
 
 from ragpipeline.fetchers.stackexchange import (
-    fetch_stackexchange, se_slug,
+    fetch_stackexchange,
+    se_slug,
 )
 from tests.fetchers_helpers import FakeHTTP, FakeResponse
 
 EPOCH = 1709251200  # 2024-03-01T00:00:00Z
-EPOCH_ISO = datetime.fromtimestamp(EPOCH, tz=timezone.utc).date().isoformat()
+EPOCH_ISO = datetime.fromtimestamp(EPOCH, tz=UTC).date().isoformat()
 
 LIST_URL = "https://api.stackexchange.com/2.3/questions?"
 DETAIL_URL = "https://api.stackexchange.com/2.3/questions/"

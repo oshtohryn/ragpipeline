@@ -5,7 +5,7 @@ import types
 import pytest
 
 from ragpipeline.guardrails import GuardrailError
-from ragpipeline.topics import SourceSpec, Topic, build_args, load_topic
+from ragpipeline.topics import SourceSpec, build_args, load_topic
 
 MANIFEST = """
 topic: rf-engineer
@@ -149,8 +149,9 @@ def test_collect_only_filter(tmp_path, monkeypatch):
     assert ran == ["se"]
 
 def test_cmd_collect_exits_nonzero_on_failures(tmp_path, monkeypatch):
-    from ragpipeline import __main__ as cli
     import pytest as _pytest
+
+    from ragpipeline import __main__ as cli
 
     def make(args):
         if args.url.endswith("bad"):
@@ -171,8 +172,9 @@ def test_cmd_collect_exits_nonzero_on_failures(tmp_path, monkeypatch):
 
 
 def test_cmd_collect_only_bogus_type_exits_nonzero(tmp_path, monkeypatch):
-    from ragpipeline import __main__ as cli
     import pytest as _pytest
+
+    from ragpipeline import __main__ as cli
 
     monkeypatch.setattr(cli, "cmd_ingest_url", lambda args: None)
     monkeypatch.setattr(cli, "build_embedder",

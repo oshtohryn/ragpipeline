@@ -6,7 +6,7 @@ Listing pages via /2.3/questions (sort=votes), then bodies via
 """
 import json
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 from ragpipeline.fetchers._common import _http_client, _now
@@ -68,7 +68,7 @@ def _se_get(client, url: str, params: dict, api_key: str = ""):
 
 
 def _iso_date(epoch: int) -> str:
-    return datetime.fromtimestamp(epoch, tz=timezone.utc).date().isoformat()
+    return datetime.fromtimestamp(epoch, tz=UTC).date().isoformat()
 
 
 def fetch_stackexchange(site: str, tagged: str,

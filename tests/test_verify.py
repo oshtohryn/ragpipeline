@@ -1,5 +1,4 @@
 """Verify pass: LLM proofread -> apply fixes -> re-verify."""
-import json
 
 from ragpipeline.stages.verify import verify_transcript
 

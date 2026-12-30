@@ -28,6 +28,7 @@ from pathlib import Path
 def _chunks_from_store(store_path: Path, max_chunks: int):
     """Rebuild Chunk objects from the gold table for benching."""
     import lancedb
+
     from ragpipeline.models import Chunk
     from ragpipeline.store import TABLE
     db = lancedb.connect(str(store_path))

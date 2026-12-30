@@ -1,6 +1,6 @@
 """Embed + LanceDB storage for knowledge records."""
-from dataclasses import MISSING
 import logging
+from dataclasses import MISSING
 from pathlib import Path
 
 import lancedb
@@ -181,8 +181,9 @@ def dedup_records(records: list[Record], vectors: list[list[float]],
     (when near_threshold is set): a candidate is dropped when its vector
     has dot product >= threshold with an already-kept vector (vectors are
     Embedder-normalized, so dot == cosine). Greedy, within one batch —
-    store_records replaces the whole table on re-ingest, so cross-run
-    duplicates cannot accumulate.
+    cross-batch duplicates are handled by store_records' merge-by-chunk_id
+    (same chunk_id overwrites; distinct-text near duplicates from separate
+    fetches can still accumulate across runs).
     """
     import numpy as np
     arr = (np.asarray(vectors, dtype="float64") if vectors
@@ -257,7 +258,6 @@ def store_records(chunks: list[Chunk], classifications: list[Classification],
         records = [records[i] for i in keep]
         vectors = [vectors[i] for i in keep]
 
-    new_ids = {r.chunk_id for r in records}
     rows = [rec.__dict__ | {"vector": vec}
             for rec, vec in zip(records, vectors)]
 

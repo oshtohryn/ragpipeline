@@ -8,7 +8,7 @@ from pathlib import Path
 
 import lancedb
 
-from .errors import (EmbeddingDimensionError, RagStoreError, StoreError)
+from .errors import EmbeddingDimensionError, RagStoreError, StoreError
 from .records import Figure, Record
 
 TABLE = "chunks"

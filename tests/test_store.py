@@ -9,8 +9,16 @@ from lancedb.schema import vector as ldb_vector
 
 from ragpipeline.models import Chunk, Classification, Record
 from ragpipeline.store import (
-    TABLE, Embedder, _build_where, _row_to_record, dedup_records,
-    expand_context, format_context, search, search_hybrid, store_records,
+    TABLE,
+    Embedder,
+    _build_where,
+    _row_to_record,
+    dedup_records,
+    expand_context,
+    format_context,
+    search,
+    search_hybrid,
+    store_records,
 )
 
 
@@ -251,8 +259,7 @@ def test_search_vector_path_accepts_filters(tmp_path):
 
 
 def test_search_with_distance_orders_by_relevance(tmp_path):
-    import lancedb
-    from ragpipeline.store import store_records, search
+    from ragpipeline.store import search, store_records
 
     # two chunks: "alpha topic" close to query vector, "beta topic" far;
     # but alpha gets the LOW classification score
@@ -431,8 +438,9 @@ def test_http_embedder_posts_and_parses():
         seen["body"] = json.loads(request.content)
         return httpx_response()
 
-    from ragpipeline.store import HttpEmbedder
     import httpx
+
+    from ragpipeline.store import HttpEmbedder
     client = httpx.Client(transport=httpx.MockTransport(handler))
     emb = HttpEmbedder("http://fake/v1/", "nomic-embed", dim=2, client=client)
     vecs = emb.embed(["a", "b"])
@@ -451,6 +459,7 @@ def httpx_response():
 
 def test_http_embedder_sorts_by_index():
     import httpx
+
     from ragpipeline.store import HttpEmbedder
 
     def handler(request):
@@ -549,6 +558,7 @@ def test_rerank_empty_and_single():
 def test_build_reranker_cached(monkeypatch):
     import sys
     import types
+
     from ragpipeline import store as store_mod
     store_mod._RERANKERS.clear()
     made = []
@@ -569,7 +579,6 @@ def test_build_reranker_cached(monkeypatch):
 def test_search_hybrid_repairs_missing_fts_index(tmp_path):
     """A legacy store without an FTS index gets one built on the first
     hybrid search instead of silently degrading forever."""
-    import ragpipeline.store as store_mod
     chunks = [_chunk(0, "skin depth and conductor losses"),
               _chunk(1, "impedance matching networks")]
     cls = [_cls(0, "concept", 0.9, "skin depth explanation"),
@@ -632,7 +641,6 @@ def test_http_embedder_splits_large_payloads():
 def test_local_embedder_encodes_in_batches():
     """sentence-transformers path: encode() is called per batch too."""
     import numpy as np
-    from ragpipeline.store import Embedder
 
     calls = []
 

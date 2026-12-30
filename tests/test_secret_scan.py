@@ -3,7 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
-import secret_scan  # noqa: E402
+import secret_scan
 
 
 def _scan(line):

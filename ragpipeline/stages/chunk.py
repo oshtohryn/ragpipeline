@@ -252,7 +252,7 @@ def chunk_transcript(doc: Document, book: str) -> list[Chunk]:
         cur_start, cur_end, cur_lines = None, None, []
 
     for sec, lines in segments:
-        if cur_lines and sum(len(l) for l in cur_lines) >= target_chars:
+        if cur_lines and sum(len(line) for line in cur_lines) >= target_chars:
             flush()
         if cur_start is None and sec is not None:
             cur_start = sec

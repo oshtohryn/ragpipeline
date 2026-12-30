@@ -10,12 +10,11 @@ from ragpipeline.models import Document
 
 _ASSET_EXT = re.compile(
     r"\.(png|jpe?g|gif|svg|css|js|ico|woff2?|ttf|eot|mp4|webm|zip|pdf)(\?|$)",
-    re.I)
+    re.IGNORECASE)
 
 
 def crawl_site(root_url: str, source: str, max_pages: int = 50,
                delay: float = 1.5, http=None, bronze_root=None) -> list[Document]:
-    import logging
     logging.getLogger("ragpipeline.fetch").info(
         "crawl start: %s (max %d pages)", root_url, max_pages)
     client = _http_client(http)

@@ -52,7 +52,7 @@ flowchart LR
     Q --> C["chunker<br/>paragraph / window + overlap"]
     C --> CL["classify & summarize<br/>local llama-server · batched prompts"]
     CL --> E["embedder<br/>bge-m3 · batched vectors"]
-    E --> S[("gold store.lance<br/>20 metadata cols + vector + FTS index")]
+    E --> S[("gold store.lance<br/>22 metadata cols + vector + FTS index")]
   end
   subgraph QR["query — the search ladder"]
     S --> V["vector or hybrid RRF top-k"]
@@ -102,8 +102,10 @@ step below is implemented in this repo:
 Design choices worth stealing:
 
 - **Per-source stores, not one giant DB.** Each source gets
-  `data/<slug>/gold/store.lance`. Re-ingesting one source replaces
-  exactly that store; corrupt stores are skipped individually. `search
+  `data/<slug>/gold/store.lance`. Re-ingesting one source touches
+  exactly that store — rows merge by `chunk_id` (the new batch wins on
+  overlap, records the fetch didn't return survive), so a flaky fetch
+  can't shrink a store; corrupt stores are skipped individually. `search
   --all` merges across stores by true vector distance.
 - **Classify on ingest, not at query time.** A local LLM labels every
   chunk `argument | quote | concept | figure` with a confidence score
@@ -233,8 +235,10 @@ data/<slug>/
 ```
 
 Slugs are derived from the source: books from the filename, URLs from
-the host (`en-wikipedia-org`), Stack Exchange as `se-<site>-<tag>`,
-YouTube channels as `yt-<handle>`.
+host **and** path (`en-wikipedia-org-wiki-skin-effect` — host-only would
+collide when several articles share one host), Stack Exchange as
+`se-<site>-<tag>`, YouTube as `yt-<handle-or-video-id>`, local videos as
+`vid-<name>`.
 
 ## Ingest commands
 
@@ -249,8 +253,9 @@ python -m ragpipeline ingest-url https://example.com/article
 python -m ragpipeline crawl https://example.com --max-pages 50 --delay 1.5
 
 # Stack Exchange questions + answers by site and tag
-python -m ragpipeline ingest-stackexchange electronics.stackexchange.com \
-    --tagged rf --max 50 --min-score 1 --min-answer-score 0
+python -m ragpipeline ingest-stackexchange \
+    --site electronics.stackexchange.com --tagged rf \
+    --max 50 --min-score 1 --min-answer-score 0
 
 # YouTube channel or video URLs (transcripts, no API key)
 python -m ragpipeline ingest-youtube --channel @W2AEW --max-videos 20
@@ -262,7 +267,7 @@ python -m ragpipeline ingest-youtube https://youtu.be/xxxx https://youtu.be/yyyy
 python -m ragpipeline ingest-youtube https://youtu.be/xxxx --stt
 
 # local video folder or file (speech-to-text + proofread verify pass)
-python -m ragpipeline ingest-video ~/videos/talks --whisper-model medium
+python -m ragpipeline ingest-video --path ~/videos/talks --whisper-model medium
 
 # a local .txt / .md / .html file (exempt from web quality filters)
 python -m ragpipeline ingest-file notes.md
@@ -406,17 +411,20 @@ prompt = format_context(hits)  # delimiter header + [i] (source | kind score | p
 
 ## Record schema
 
-The gold store's `chunks` table (20 metadata columns + vector):
+The gold store's `chunks` table (22 metadata columns + vector):
 
 | Column | Notes |
 |---|---|
-| `chunk_id` | `<book>-cNNNNN`, primary identity |
-| `book`, `text`, `kind`, `score`, `summary` | slug, passage, `argument/quote/concept/figure`, classification confidence, one-line summary |
+| `chunk_id` | `<book>-cNNNNN-sNNN` (small-to-big child), primary identity |
+| `book`, `text`, `kind`, `score`, `summary` | slug, passage, `argument/quote/concept/figure/filler`, classification confidence, one-line summary |
 | `page_start`, `page_end` | pages (books) or transcript minute-window (YouTube) |
-| `heading` | section heading or `[mm:ss] title` for transcripts |
-| `figure_id` | nullable — links to `data/<slug>/figures/<id>.png` |
+| `heading` | section heading path or `[mm:ss] title` for transcripts |
+| `figure_id` | nullable — links to `data/<slug>/gold/figures/<id>.png` |
 | `source`, `source_url`, `collected_at` | provenance of every hit |
 | `title`, `author`, `posted_at`, `tags` | rich attribution (page title, post author, ISO date, flair/SE tags) |
+| `thread_id` | SE question thread a record belongs to |
+| `parent_id`, `parent_text` | small-to-big: the ~1500-token parent this child was grouped under |
+| `fixes_count` | proofread fixes applied by the verify pass (video/STT sources) |
 | `language` | detected language |
 | `vector` | 1024-dim bge-m3, L2-normalized |
 
@@ -486,7 +494,7 @@ python scripts/eval_retrieval.py en-wikipedia-org --k 8 --fail-under 0.5
 ```
 
 Stale chunk_ids (after a re-ingest) score as misses with a warning —
-never a crash. Three eval files ship with the repo, and
+never a crash. Two eval files ship with the repo, and
 `tests/test_eval.py` runs the whole harness (metrics, stale-reference
 handling, `main()` report + exit code) against a fake-embedder store on
 every pytest run, so a regression in `search_hybrid` or the harness
@@ -502,8 +510,8 @@ cloud, no API keys. Reproduce with `scripts/eval_retrieval.py` and
 ### Retrieval: which rung of the ladder earns its keep
 
 12 seeded questions over two stores (5 Wikipedia articles, 7 book
-chapters). Each row is one strategy applied to all
-three stores; `--mode vector|hybrid`, `--rerank`, `--expand N`.
+chapters). Each row is one strategy applied to both
+stores; `--mode vector|hybrid`, `--rerank`, `--expand N`.
 
 | Store (n) | vector hit@1 / MRR | hybrid hit@1 / MRR | + rerank hit@1 / MRR | + expand |
 |---|---|---|---|---|
@@ -544,14 +552,14 @@ now request headroom (`96 × passages + 128` tokens).
     <tr>
       <td><b>1 · vector-only</b></td>
       <td>cosine-distance top-k</td>
-      <td>MRR 0.614 — baseline</td>
+      <td>mean MRR 0.479 — baseline</td>
       <td>—</td>
       <td>Fallback when a store has no FTS index yet</td>
     </tr>
     <tr>
       <td><b>2 · hybrid (+FTS, RRF)</b></td>
       <td>fuses keyword and semantic rankings</td>
-      <td>MRR 0.673 — wins on all 3 stores</td>
+      <td>mean MRR 0.542 — wins on both stores</td>
       <td>FTS index at ingest; ~0 s per query</td>
       <td><b>Default.</b> Free win, measured everywhere</td>
     </tr>
@@ -592,9 +600,14 @@ suite runs in ~75s with no server and no model download. One bare
 `ragstore/tests/` SDK); CI repeats it on py3.12 and py3.13.
 
 - **pre-commit hook** (`hooks/install.sh`) runs `scripts/secret_scan.py`
-  — blocks commits leaking secrets or personal paths.
+  — blocks commits leaking secrets or personal paths; CI repeats it.
+- **Lint**: `uvx ruff check .` (ruleset pinned in `pyproject.toml`
+  `[tool.ruff.lint]`; broad `except` guards are deliberate and documented
+  per site). CI runs it on every push/PR.
 - Regenerate `requirements.txt` after dependency changes:
-  `uv export --no-dev --no-emit-project --format requirements-txt -o requirements.txt`.
+  `uv export --no-dev --no-emit-project --no-hashes --format requirements-txt -o requirements.txt`
+  (hash-free for reviewable diffs; `uv.lock` stays the reproducible source
+  of truth).
 
 ## Repository layout
 
@@ -602,26 +615,32 @@ suite runs in ~75s with no server and no model download. One bare
 ragpipeline/            the ingestion package
   __main__.py           CLI (ingest, ingest-url, crawl,
                         ingest-stackexchange, ingest-youtube,
-                        ingest-video, ingest-file, collect, search)
+                        ingest-video, ingest-file, collect, search, ui)
   config.py             YAML config loader
   flow.py               Prefect flows: run_ingest (books) + run_source (web)
   models.py             Document / Chunk / Classification / Record / VideoMeta
   quality.py            language + length filters, content hash
-  store.py              LanceDB schema, dedup, search, format_context, Embedder
+  guardrails.py         fail-fast input validation (urls, documents, config)
+  llm.py                OpenAI-compatible chat client + tolerant JSON parse
+  medallion.py          bronze/silver/gold layout helpers, safe paths
+  logging_setup.py      one configured logger per run (file + console)
+  utils.py              slugify
+  store.py              LanceDB schema, dedup, search, rerank, expand,
+                        format_context, Embedder / HttpEmbedder
   topics.py             topic manifests → per-source CLI args
   events.py             in-process event bus + ring buffer + log handler
   server.py             FastAPI process-UI server (SSE, graph, trigger)
   ui/index.html         the vanilla-JS operator console (single file)
   fetchers/             stackexchange, youtube, url, sitemap, video
   stages/               parse, figures, chunk (paragraph + transcript
-                        windowing), classify, verify
+                        windowing + small-to-big), classify, verify
 ragstore/               read-only consumer SDK (separate package)
 topics/                 topic manifests (rf-engineer.yaml)
-evals/                  seeded question files (3 stores)
+evals/                  seeded question files (2 stores)
 scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
-docs/                   design doc, plan, architecture-diagram.html
-tests/                  280 tests
-docs/superpowers/       design doc + implementation plan
+docs/                   architecture-diagram.html, LangChain research notes,
+                        superpowers/ design docs + implementation plans
+tests/                  280 tests (+ ragstore/tests/ collected by pytest)
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```
 

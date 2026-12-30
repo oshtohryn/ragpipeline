@@ -17,9 +17,10 @@ for _p in (str(Path(__file__).resolve().parent),
     if _p not in sys.path:
         sys.path.append(_p)
 
-from helpers import Fake8  # noqa: E402
-from ragpipeline.models import Chunk, Classification  # noqa: E402
-from ragpipeline.store import store_records  # noqa: E402
+from helpers import Fake8
+
+from ragpipeline.models import Chunk, Classification
+from ragpipeline.store import store_records
 
 _ROWS = [
     # (chunk_no, text, kind, summary)

@@ -1,8 +1,8 @@
 import pytest
-
 from helpers import Fake8
-from ragstore import open_store
 from ragstore.errors import RagStoreError
+
+from ragstore import open_store
 
 lc = pytest.importorskip("langchain_core")
 

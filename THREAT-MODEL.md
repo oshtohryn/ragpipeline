@@ -81,7 +81,9 @@ and one tenant. Tests, scripts, docs and `data/` do not ship; `ragpipeline/` and
 - invariants:
   - I1 Every fetched source passes the quality gate (`min_chars`, language filter)
     before chunking. Enforced: `ragpipeline/flow.py` (gate call), `ragpipeline/config.py` `Config.min_chars`.
-  - I2 The HTTP client bounds every fetch (timeout, size). Enforced: `ragpipeline/fetchers/_common.py` `_http_client`.
+  - I2 The HTTP client bounds every fetch by timeout (no response-size
+    cap yet — a hostile host can still stream an unbounded body). Enforced:
+    `ragpipeline/fetchers/_common.py` `_http_client`.
 - sinks: text into the chunker and store; slug/dir names derived from urls
 
 ### S2 classify & summarize prompts

@@ -2,20 +2,30 @@
 # OpenAI-compatible LLM server, a sentence-transformers embedder, and
 # LanceDB folder stores — no cloud API keys anywhere.
 
-llm_url: http://127.0.0.1:9931/v1     # OpenAI-compatible endpoint (llama-server, vLLM, …)
-llm_model: Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf            # model id the server serves
-embed_model: BAAI/bge-m3              # sentence-transformers model name
+# --- required ---------------------------------------------------------
+llm_url: http://127.0.0.1:9931/v1     # OpenAI-compatible endpoint incl. /v1 (llama-server, Ollama, LM Studio, vLLM, …)
+llm_model: Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf   # model id the server serves (any string for llama-server; `ollama list` name for Ollama)
+embed_model: BAAI/bge-m3              # sentence-transformers model name (1024-dim, normalized)
+data_dir: ./data                      # medallion stores live here (gitignored)
 
-# Optional remote embedder (e.g. an embedding server); empty = local torch
-embed_url: ""
-embed_dim: 1024                       # vector width of embed_model
+# --- quality gate -----------------------------------------------------
+min_chars: 200                        # drop documents shorter than this (web/text only; books and ingest-file exempt)
+languages: [en]                       # language allowlist (lingua detection); add "uk" for Ukrainian STT sources
+dedup_near_threshold: 0.97            # near-duplicate cosine cutoff within a batch
 
-# Throughput knobs
-embed_batch_size: 32                  # texts per embedding request (OOM guard)
-classify_batch_size: 8                # passages per classification prompt
+# --- throughput knobs -------------------------------------------------
+embed_batch_size: 32                  # texts per embedding request (OOM guard on big ingests)
+classify_batch_size: 8                # passages per classification prompt (fewer round-trips)
 expand_context: 0                     # small-to-big neighbours around hits; CLI --expand overrides
 
+# --- search -----------------------------------------------------------
 search_hybrid: true                   # measured MRR win on every store; --hybrid forces it, false = vector-only
-rerank_model: BAAI/bge-reranker-base  # cross-encoder for --rerank; empty = off
+rerank_model: ""                      # cross-encoder for search reranking (e.g. BAAI/bge-reranker-base); empty = off
 
-data_dir: ./data                      # medallion stores live here (gitignored)
+# --- remote embeddings (optional) -------------------------------------
+embed_url: ""                         # OpenAI-compatible /embeddings endpoint; empty = local torch model
+embed_dim: 1024                       # vector width of a *remote* embedder (e.g. 768 for nomic-embed-text)
+
+# --- sources ----------------------------------------------------------
+se_api_key: ""                        # Stack Exchange API key (anonymous ≈ 300 req/day)
+whisper_model: large-v3               # faster-whisper model for video/--stt speech-to-text; weights download on first use

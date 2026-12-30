@@ -10,9 +10,9 @@ queues drop events — the client resyncs via Last-Event-ID.
 """
 import json
 import logging
-import time
 import queue
 import threading
+import time
 from collections import deque
 
 SUB_QUEUE = 200

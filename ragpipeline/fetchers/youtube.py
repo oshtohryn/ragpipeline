@@ -107,6 +107,7 @@ def download_audio(url: str, out_wav: str) -> None:
     """Default audio fetcher: yt-dlp bestaudio + ffmpeg to 16 kHz mono wav."""
     import subprocess
     import tempfile
+
     import yt_dlp
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -124,6 +125,7 @@ def download_audio(url: str, out_wav: str) -> None:
 def stt_segments(url: str, model: str = "large-v3") -> list[tuple[int, str]]:
     """Whisper over downloaded audio: (start_seconds, text) segments."""
     import tempfile
+
     from ragpipeline.fetchers.video import _default_stt
 
     with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
