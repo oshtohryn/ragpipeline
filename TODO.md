@@ -55,14 +55,29 @@ README section are the source of truth now.)
 - [x] `/api/ask` now calls the LLM itself: one call returns `{uk, en}`
       answers over the formatted context; outage degrades to context-only.
       The Finish node marks the session end once the answer renders.
-- [ ] Source-quality view: "chances of bad info from a particular source"
-      — per-source trust/accuracy stats surfaced in the UI (asked for in
-      the process-UI round, never shipped).
-- [ ] Richer metrics per stage (tokens/s, embed throughput, LLM latency)
-      beyond chars/fixes/hits currently on node sub-lines.
-- [ ] LanceDB entity/relation graph: clickable entities showing their
-      sources and that the LLM reads from them (asked for in the process-UI
-      round; would live under the store frame).
+- [x] Source-quality view — shipped: `/api/quality` groups every store's
+      rows by `source` and scores trust = 55% mean classification score +
+      25% non-thin share + 20% exp(-fixes/record); components returned and
+      shown on hover, banded high/medium/low. UI: "Source quality" card in
+      the right column, refreshed after every run. Test:
+      `test_quality_ranks_good_source_above_bad`.
+- [x] Richer metrics per stage — shipped: `LLMClient.stats` accumulates
+      calls/wall-seconds/prompt+completion tokens (usage from llama-server;
+      failed attempts never count), `Embedder.last_stats` records texts+secs
+      per embed call. Both flows emit them on the done events, so classify
+      shows `calls=… llm_s=… tokps=…` and embed `emb_s=… vecps=…` on node
+      sub-lines and progress rows. Tests: `test_stats_track_calls_tokens_
+      and_seconds`, `test_embedder_records_throughput_stats`,
+      `test_metric_helpers_shape`.
+- [x] LanceDB entity/relation graph — shipped (MVP): `/api/entities/{slug}`
+      sends the top-scoring chunks to the local LLM in one batched call
+      (cached per store+row-count; degraded answers are never cached),
+      builds mention-count nodes + co-occurrence edges, and each node
+      carries its chunks with sources. UI: "Entities" button under the
+      store frame → pills → click shows chunk ids, sources, snippets and
+      "appears with" links. Tests:
+      `test_entities_cooccurrence_and_source_detail`,
+      `test_entities_degrade_without_llm`.
 
 ## Handoff notes
 

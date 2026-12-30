@@ -28,6 +28,20 @@ class LLMClient:
             transport = OpenAI(base_url=config.llm_url, api_key="not-needed",
                                http_client=_safe_http_client())
         self._transport = transport
+        # cumulative call metrics for the run (surfaced as stage badges:
+        # calls, wall seconds, completion tokens, tokens/second)
+        self.stats = {"calls": 0, "seconds": 0.0,
+                      "prompt_tokens": 0, "completion_tokens": 0}
+
+    def stats_summary(self) -> dict:
+        """Compact metrics dict for event emission; empty before the first
+        call so cached/skipped stages emit nothing misleading."""
+        s = self.stats
+        if not s["calls"]:
+            return {}
+        secs = s["seconds"]
+        return {"calls": s["calls"], "llm_s": round(secs, 1),
+                "tokps": round(s["completion_tokens"] / secs) if secs > 0 else 0}
 
     def chat_json(self, system: str, user: str, max_tokens: int = 300) -> dict:
         kwargs = dict(
@@ -39,14 +53,24 @@ class LLMClient:
         )
         last_err = None
         for attempt in range(MAX_ATTEMPTS):
+            t0 = time.perf_counter()
             try:
                 resp = self._transport.chat.completions.create(**kwargs)
-                content = resp.choices[0].message.content or ""
-                return _extract_json(content)
             except Exception as e:  # transient network/server errors
                 last_err = e
                 if attempt < MAX_ATTEMPTS - 1:
                     time.sleep(1.0 * (attempt + 1))
+                continue
+            # a completed HTTP response counts as one call even when the
+            # JSON below fails to parse — the tokens were spent anyway
+            self.stats["calls"] += 1
+            self.stats["seconds"] += time.perf_counter() - t0
+            usage = getattr(resp, "usage", None)
+            if usage is not None:
+                self.stats["prompt_tokens"] += getattr(usage, "prompt_tokens", 0) or 0
+                self.stats["completion_tokens"] += getattr(usage, "completion_tokens", 0) or 0
+            content = resp.choices[0].message.content or ""
+            return _extract_json(content)
         if last_err is not None:
             raise last_err
         raise RuntimeError("LLM request failed with no captured error")

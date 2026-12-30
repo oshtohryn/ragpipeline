@@ -157,6 +157,23 @@
                    font: 11.5px/1.55 var(--mono); color: var(--ink); }
   #askres { font: 11.5px/1.55 var(--mono); color: var(--muted); max-height: 200px;
             overflow-y: auto; margin-top: 8px; white-space: pre-wrap; }
+
+  /* ---- source quality + entity graph ---- */
+  .pill.high { background: var(--run-soft); color: var(--run); }
+  .pill.medium { background: #fdf1df; color: #b9821f; }
+  .pill.low { background: var(--fail-soft); color: var(--fail); }
+  .ent { display: inline-block; font: 11.5px var(--mono); padding: 2px 9px;
+         margin: 0 4px 4px 0; border-radius: 999px; background: var(--accent-soft);
+         color: var(--accent); cursor: pointer; border: 1px solid transparent; }
+  .ent:hover { border-color: var(--accent); }
+  #entdetail { display: none; margin-top: 8px; background: var(--bg);
+               border: 1px solid var(--line); border-radius: 10px; padding: 10px;
+               max-height: 240px; overflow-y: auto; font: 11.5px/1.5 var(--mono);
+               color: var(--muted); }
+  #entdetail.on { display: block; animation: rise .2s ease; }
+  #entdetail b { color: var(--ink); }
+  #entdetail .chunk { padding: 5px 0; border-top: 1px solid var(--line);
+                      word-break: break-word; }
 </style>
 </head>
 <body>
@@ -211,10 +228,22 @@
       <tbody id="stores"></tbody></table>
       <div id="storeframe">
         <div class="layers" id="layers"></div>
+        <div style="display:flex;gap:8px;margin-bottom:8px">
+          <button id="entbtn" class="ghost" title="extract entities with the local LLM (on demand)">Entities</button>
+        </div>
+        <div id="entbox"></div>
+        <div id="entdetail"></div>
         <div id="recs"></div>
         <div id="rawbox"></div>
         <div id="recdetail"></div>
       </div>
+    </section>
+    <section class="card">
+      <h2>Source quality — trust heuristic</h2>
+      <table><thead><tr><th>source</th><th>recs</th><th>score</th><th>trust</th></tr></thead>
+      <tbody id="quality"></tbody></table>
+      <div class="hint">55% mean classification score · 25% non-thin chunks ·
+        20% transcription reliability (fixes). Hover a row for components.</div>
     </section>
   </div>
 </main>
@@ -440,7 +469,7 @@ function handleEvent(ev) {
     $("status").textContent = ev.state === "start" ? "running…" :
       ev.state === "failed" ? "failed" : `done: ${ev.cmd || ""}`.trim();
     // a finished run wrote new rows to LanceDB: show them without reload
-    if (ev.state !== "start") setTimeout(loadStores, 500);
+    if (ev.state !== "start") setTimeout(() => { loadStores(); loadQuality(); }, 500);
     if (ev.state === "start") markRunPath(ev.cmd, ev.params);
     return;
   }
@@ -535,7 +564,13 @@ $("trigger").onclick = () => {
 };
 
 /* ---- stores explorer + medallion frame ---- */
+let ENT_SLUG = null;               // store currently open in the frame
+const ENT_CACHE = {};              // slug -> entity payload (LLM calls cost)
 function loadStore(slug) {
+  ENT_SLUG = slug;
+  $("entdetail").classList.remove("on");
+  if (ENT_CACHE[slug]) renderEntities(ENT_CACHE[slug]);
+  else $("entbox").innerHTML = "";
   // original fetched documents (bronze): what the source actually said,
   // before chunking and before the verify pass rewrote anything
   fetch(`/api/store/${encodeURIComponent(slug)}/raw`).then(r => r.json()).then(j => {
@@ -613,8 +648,82 @@ function loadStores() {
   });
 }
 
+/* ---- source quality: per-source trust heuristic ---- */
+function loadQuality() {
+  fetch("/api/quality").then(r => r.json()).then(j => {
+    const tb = $("quality");
+    tb.innerHTML = "";
+    if (!(j.sources || []).length) {
+      tb.innerHTML = "<tr><td colspan=4 style='color:var(--muted)'>no stores yet</td></tr>";
+      return;
+    }
+    for (const s of j.sources) {
+      const tr = document.createElement("tr");
+      const td0 = document.createElement("td");
+      td0.textContent = s.source;
+      td0.title = `store: ${s.slug} · thin chunks: ${Math.round(s.thin_frac * 100)}%` +
+        ` · fixes: ${s.fixes}`;
+      tr.appendChild(td0);
+      tr.insertAdjacentHTML("beforeend",
+        `<td>${s.records}</td><td>${s.avg_score}</td>` +
+        `<td><span class="pill ${s.band}">${s.trust}%</span></td>`);
+      tb.appendChild(tr);
+    }
+  });
+}
+
+/* ---- entity graph: on-demand LLM extraction, click for sources ---- */
+$("entbtn").onclick = () => { if (ENT_SLUG) loadEntities(ENT_SLUG); };
+function loadEntities(slug) {
+  const box = $("entbox"), det = $("entdetail");
+  if (ENT_CACHE[slug]) return renderEntities(ENT_CACHE[slug]);
+  box.innerHTML = "<span class='hint'>asking the local LLM…</span>";
+  det.classList.remove("on");
+  fetch(`/api/entities/${encodeURIComponent(slug)}`).then(r => r.json())
+    .then(j => { ENT_CACHE[slug] = j; renderEntities(j); })
+    .catch(() => { box.innerHTML = "<span class='hint'>entities unavailable</span>"; });
+}
+function renderEntities(j) {
+  const box = $("entbox");
+  box.innerHTML = "";
+  if (j.error) { box.innerHTML = `<span class="hint">${j.error}</span>`; return; }
+  if (!(j.nodes || []).length) {
+    box.innerHTML = "<span class='hint'>no entities found</span>"; return;
+  }
+  for (const nd of j.nodes.slice(0, 40)) {
+    const s = document.createElement("span");
+    s.className = "ent";
+    s.textContent = `${nd.name} ×${nd.count}`;
+    s.onclick = () => showEntity(nd, j);
+    box.appendChild(s);
+  }
+}
+function showEntity(nd, j) {
+  const det = $("entdetail");
+  const withWhat = (j.edges || [])
+    .filter(e => e.a === nd.name || e.b === nd.name)
+    .map(e => (e.a === nd.name ? e.b : e.a)).slice(0, 8);
+  det.innerHTML = "";
+  const h = document.createElement("div");
+  h.innerHTML = `<b></b> — ${nd.count} mention(s)` +
+    (withWhat.length ? ` · appears with: ${withWhat.join(", ")}` : "");
+  h.querySelector("b").textContent = nd.name;
+  det.appendChild(h);
+  for (const c of nd.chunks.slice(0, 6)) {
+    const d = document.createElement("div");
+    d.className = "chunk";
+    const head = document.createElement("b");
+    head.textContent = `${c.chunk_id} · ${c.source}`;
+    d.appendChild(head);
+    d.appendChild(document.createElement("br"));
+    d.appendChild(document.createTextNode(c.snippet));
+    det.appendChild(d);
+  }
+  det.classList.add("on");
+}
+
 /* ---- ask panel ---- */
-$("refreshbtn").onclick = loadStores;
+$("refreshbtn").onclick = () => { loadStores(); loadQuality(); };
 $("askbtn").onclick = () => {
   const q = $("askq").value.trim();
   if (!q || !$("askbook").value) return;
@@ -672,6 +781,7 @@ fetch("/api/commands").then(r => r.json()).catch(() => ({commands: []})).then(j 
   if (!sel.value && sel.options.length) renderParams(sel.value);
 });
 loadStores();
+loadQuality();
 streamEvents();
 </script>
 </body>

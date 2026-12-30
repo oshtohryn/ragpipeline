@@ -82,6 +82,21 @@ def _reconstruct(cls, data):
     return cls(**{k: v for k, v in data.items() if k in fields})
 
 
+def _llm_metrics(client) -> dict:
+    """Cumulative LLM call stats for the run (empty when no calls were
+    made, e.g. a fully cached classify stage)."""
+    getter = getattr(client, "stats_summary", None)
+    return getter() if callable(getter) else {}
+
+
+def _embed_metrics(embedder, n: int) -> dict:
+    """Embedding throughput for the just-finished store_records call."""
+    st = getattr(embedder, "last_stats", None) or {}
+    secs = st.get("secs") or 0.0
+    texts = st.get("texts") or n
+    return {"emb_s": secs, "vecps": round(texts / secs) if secs > 0 else 0}
+
+
 @flow(name="book-ingest")
 def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
                client=None, embedder=None) -> None:
@@ -178,7 +193,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
                 batch_size=config.classify_batch_size,
                 progress=track(cls_bar, "classify"))
             save_stage(root, "classifications", [asdict(c) for c in cls])
-            emit("classify", "done", classified=len(cls))
+            emit("classify", "done", classified=len(cls), **_llm_metrics(client))
             logger.info("[classify] done: %d classifications", len(cls))
             return cls
 
@@ -188,7 +203,7 @@ def run_ingest(pdf_path: Path, config: Config, data_dir: Path,
             emit("embed", "running")
             logger.info("[store] embedding + writing %s", db)
             store_records(chunks, cls, embedder, db, figures=figures)
-            emit("embed", "done", vectors=len(chunks))
+            emit("embed", "done", vectors=len(chunks), **_embed_metrics(embedder, len(chunks)))
             emit("store", "done", records=len(chunks))
             save_stage(root, "done", {"chunks": len(chunks),
                                       "figures": len(figures)})
@@ -321,7 +336,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                 batch_size=config.classify_batch_size,
                 progress=track(cls_bar, "classify"))
             save_stage(root, "classifications", [asdict(c) for c in cls])
-            emit("classify", "done", classified=len(cls))
+            emit("classify", "done", classified=len(cls), **_llm_metrics(client))
             logger.info("[classify] done: %d classifications", len(cls))
             return cls
 
@@ -333,7 +348,7 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
             store_records(chunks, cls, embedder, db,
                           meta_by_chunk=meta_by_chunk,
                           near_threshold=config.dedup_near_threshold)
-            emit("embed", "done", vectors=len(chunks))
+            emit("embed", "done", vectors=len(chunks), **_embed_metrics(embedder, len(chunks)))
             emit("store", "done", records=len(chunks))
             save_stage(root, "done", {"chunks": len(chunks),
                                       "documents": len(documents)})

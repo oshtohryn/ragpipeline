@@ -1,5 +1,6 @@
 """Embed + LanceDB storage for knowledge records."""
 import logging
+import time
 from dataclasses import MISSING
 from pathlib import Path
 
@@ -34,6 +35,7 @@ class HttpEmbedder:
         self.timeout = timeout
         self.batch_size = max(1, batch_size)
         self._client = client  # lazily built httpx.Client otherwise
+        self.last_stats = {"texts": 0, "secs": 0.0}  # throughput for UI
 
     def _ensure_client(self):
         if self._client is None:
@@ -46,6 +48,7 @@ class HttpEmbedder:
             return []
         client = self._ensure_client()
         out: list[list[float]] = []
+        t0 = time.perf_counter()
         # one request per batch: a single giant payload used to OOM the
         # server (and the box) on large ingests
         for i in range(0, len(texts), self.batch_size):
@@ -59,6 +62,8 @@ class HttpEmbedder:
             data = resp.json()["data"]
             data.sort(key=lambda d: d["index"])  # order by index, not arrival
             out.extend(d["embedding"] for d in data)
+        self.last_stats = {"texts": len(texts),
+                           "secs": round(time.perf_counter() - t0, 2)}
         return out
 
     def warm(self):
@@ -75,6 +80,7 @@ class Embedder:
         self.batch_size = max(1, batch_size)
         self._st_override = st
         self._model = None
+        self.last_stats = {"texts": 0, "secs": 0.0}  # throughput for UI
 
     def _load(self):
         if self._model is None:
@@ -92,10 +98,13 @@ class Embedder:
     def embed(self, texts: list[str]) -> list[list[float]]:
         model = self._load()
         out: list[list[float]] = []
+        t0 = time.perf_counter()
         for i in range(0, len(texts), self.batch_size):
             batch = texts[i:i + self.batch_size]
             vecs = model.encode(batch, normalize_embeddings=True)
             out.extend(list(map(float, v)) for v in vecs)
+        self.last_stats = {"texts": len(texts),
+                           "secs": round(time.perf_counter() - t0, 2)}
         return out
 
 

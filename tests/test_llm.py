@@ -118,3 +118,27 @@ def test_extract_json_takes_first_of_two_documents():
     from ragpipeline.llm import _extract_json
     out = _extract_json('[{"a": 1}]\n[{"b": 2}]')
     assert out == [{"a": 1}]
+
+
+def test_stats_track_calls_tokens_and_seconds():
+    resp = _resp('{"kind": "concept", "score": 0.9, "summary": "s"}')
+
+    class Usage:
+        prompt_tokens = 120
+        completion_tokens = 30
+
+    resp.usage = Usage()
+    client = LLMClient(_config(), transport=FakeTransport([resp]))
+    assert client.stats_summary() == {}          # nothing spent yet
+    client.chat_json("sys", "usr")
+    s = client.stats_summary()
+    assert s["calls"] == 1 and s["llm_s"] >= 0 and s["tokps"] >= 0
+    assert client.stats["prompt_tokens"] == 120
+    assert client.stats["completion_tokens"] == 30
+
+
+def test_stats_stay_empty_when_every_attempt_fails():
+    client = _client([RuntimeError("x"), RuntimeError("y"), RuntimeError("z")])
+    with pytest.raises(RuntimeError):
+        client.chat_json("sys", "usr")
+    assert client.stats_summary() == {}   # no completed call: nothing to report

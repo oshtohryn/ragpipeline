@@ -559,3 +559,21 @@ def test_cli_search_all_dedupes_across_stores(tmp_path, monkeypatch, capsys):
     cli.main(["search", "feedpoint", "--all", "--config", str(cfg_path)])
     out = capsys.readouterr().out
     assert out.count("same article") == 1
+
+
+def test_metric_helpers_shape():
+    """Stage badges carry LLM + embedding throughput; empty inputs stay
+    empty so cached stages emit nothing misleading."""
+    from ragpipeline.flow import _embed_metrics, _llm_metrics
+
+    class C:
+        def stats_summary(self):
+            return {"calls": 2, "llm_s": 4.0, "tokps": 20}
+
+    class E:
+        last_stats = {"texts": 40, "secs": 2.0}
+
+    assert _llm_metrics(C()) == {"calls": 2, "llm_s": 4.0, "tokps": 20}
+    assert _llm_metrics(object()) == {}
+    assert _embed_metrics(E(), 40) == {"emb_s": 2.0, "vecps": 20}
+    assert _embed_metrics(object(), 7) == {"emb_s": 0.0, "vecps": 0}

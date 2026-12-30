@@ -148,3 +148,85 @@ def test_ask_survives_llm_outage(monkeypatch):
     c = _client()
     j = c.get("/api/ask?store=src1&q=x").json()
     assert j["answer"] is None and "context" in j
+
+
+def _make_store(tmp_path, slug, rows):
+    """Minimal LanceDB store with just the columns quality/entities read."""
+    import lancedb
+
+    root = tmp_path / slug / "gold"
+    root.mkdir(parents=True)
+    lancedb.connect(str(root / "store.lance")).create_table("chunks", data=rows)
+    return tmp_path
+
+
+def test_quality_ranks_good_source_above_bad(tmp_path):
+    good = [{"chunk_id": f"g-c{i}", "kind": "argument", "score": 0.9,
+             "text": "x" * 300, "source": "good.example.com", "fixes_count": 0}
+            for i in range(5)]
+    bad = [{"chunk_id": f"b-c{i}", "kind": "concept", "score": 0.2,
+            "text": "short", "source": "bad.example.com", "fixes_count": 3}
+           for i in range(5)]
+    _make_store(tmp_path, "s1", good + bad)
+    j = TestClient(create_app(bus=EventBus(), data_dir=tmp_path)) \
+        .get("/api/quality").json()
+    srcs = {s["source"]: s for s in j["sources"]}
+    assert srcs["good.example.com"]["band"] == "high"
+    assert srcs["bad.example.com"]["band"] == "low"
+    assert j["sources"][0]["source"] == "good.example.com"   # sorted by trust
+
+
+def test_entities_cooccurrence_and_source_detail(monkeypatch, tmp_path):
+    import ragpipeline.llm as llm_mod
+
+    rows = [
+        {"chunk_id": "s1-c0", "kind": "argument", "score": 0.9,
+         "text": "Ada Lovelace worked with Charles Babbage on the "
+                 "analytical engine.", "source": "bio.example.com",
+         "fixes_count": 0},
+        {"chunk_id": "s1-c1", "kind": "concept", "score": 0.8,
+         "text": "Charles Babbage designed the difference engine.",
+         "source": "bio.example.com", "fixes_count": 0},
+    ]
+    _make_store(tmp_path, "s1", rows)
+
+    class FakeLLM:
+        def __init__(self, cfg):
+            pass
+
+        def chat_json(self, system, user, max_tokens=300):
+            return [{"n": 1, "entities": ["Ada Lovelace", "Charles Babbage"]},
+                    {"n": 2, "entities": ["Charles Babbage", "difference engine"]}]
+
+    monkeypatch.setattr(llm_mod, "LLMClient", FakeLLM)
+    c = TestClient(create_app(bus=EventBus(), data_dir=tmp_path))
+    j = c.get("/api/entities/s1").json()
+    names = {n["name"]: n for n in j["nodes"]}
+    assert names["Charles Babbage"]["count"] == 2          # mentioned twice
+    edges = {(e["a"], e["b"]) for e in j["edges"]}
+    assert ("Ada Lovelace", "Charles Babbage") in edges    # same chunk -> link
+    ada = names["Ada Lovelace"]
+    assert ada["chunks"][0]["chunk_id"] == "s1-c0"         # click detail:
+    assert ada["chunks"][0]["source"] == "bio.example.com"  # where it came from
+
+
+def test_entities_degrade_without_llm(monkeypatch, tmp_path):
+    import ragpipeline.llm as llm_mod
+    from ragpipeline import server as server_mod
+
+    _make_store(tmp_path, "s1", [
+        {"chunk_id": "s1-c0", "kind": "argument", "score": 0.9,
+         "text": "some passage", "source": "x.example.com", "fixes_count": 0}])
+
+    class DeadLLM:
+        def __init__(self, cfg):
+            pass
+
+        def chat_json(self, *a, **k):
+            raise RuntimeError("connection refused")
+
+    monkeypatch.setattr(llm_mod, "LLMClient", DeadLLM)
+    server_mod._ENTITY_CACHE.clear()   # never cache a degraded answer
+    c = TestClient(create_app(bus=EventBus(), data_dir=tmp_path))
+    j = c.get("/api/entities/s1").json()
+    assert j["nodes"] == [] and "LLM unavailable" in j["error"]

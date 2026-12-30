@@ -347,7 +347,8 @@ FastAPI server:
   honest.
 - **Progress widget** — per-stage `% · elapsed · eta`; done rows print the
   server-stamped real duration (`done · 35s`) plus metrics (chars, fixes,
-  hits), so a tab that reloads mid-run never reports `0s` or `NaNs`.
+  hits, LLM calls + tokens/s, embedding vectors/s), so a tab that reloads
+  mid-run never reports `0s` or `NaNs`.
 - **Log pane** — pipeline and prefect log records mirrored over SSE,
   including runs triggered from the browser (child processes stream their
   stdout back as bus events).
@@ -358,6 +359,15 @@ FastAPI server:
   sample records per store, and collapsible panels with the *original*
   fetched text (`/api/store/{slug}/raw`) — pre-chunk, and for video
   sources pre-verify.
+- **Entity graph** — an on-demand button in the store frame sends the
+  top-scoring chunks to the local LLM (`/api/entities/{slug}`, cached per
+  store); entities render as mention-count pills, co-occurrence within a
+  chunk becomes a link, and clicking one lists the chunks it appears in
+  with their sources. llama-server down degrades to an error note.
+- **Source quality** — per-source trust heuristic (`/api/quality`): 55%
+  mean classification score, 25% share of non-thin chunks, 20%
+  transcription reliability (fixes per record). Components are returned
+  with the score and shown on hover, so a low trust is explainable.
 - **Ask panel** — query → hybrid search → formatted context, then one LLM
   call answering in both languages (uk + en); the answer blocks render
   under the box. The `finish` node breathes while the LLM call is in

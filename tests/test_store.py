@@ -724,3 +724,15 @@ def test_fixes_count_absent_when_zero(tmp_path):
     hits = search_hybrid(db, FakeEmbedder(), "speech", k=1)
     assert hits[0].fixes_count == 0
     assert "fixes" not in format_context(hits)
+
+
+def test_embedder_records_throughput_stats():
+    class FakeModel:
+        def encode(self, batch, normalize_embeddings=True):
+            return [[0.1] * 8 for _ in batch]
+
+    emb = Embedder("fake", st=FakeModel())
+    assert emb.last_stats == {"texts": 0, "secs": 0.0}
+    emb.embed(["a", "b", "c"])
+    assert emb.last_stats["texts"] == 3
+    assert emb.last_stats["secs"] >= 0
