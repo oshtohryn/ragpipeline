@@ -256,6 +256,11 @@ python -m ragpipeline ingest-stackexchange electronics.stackexchange.com \
 python -m ragpipeline ingest-youtube --channel @W2AEW --max-videos 20
 python -m ragpipeline ingest-youtube https://youtu.be/xxxx https://youtu.be/yyyy
 
+# …or speech-to-text instead of captions: audio → faster-whisper, then an
+# LLM proofread pass (--stt). Use when captions are missing, wrong, or in a
+# language with no track (uk proven end-to-end).
+python -m ragpipeline ingest-youtube https://youtu.be/xxxx --stt
+
 # local video folder or file (speech-to-text + proofread verify pass)
 python -m ragpipeline ingest-video ~/videos/talks --whisper-model medium
 
@@ -273,24 +278,44 @@ Notes from the field:
   attempt) and retries. Set `se_api_key` for big pulls.
 - **YouTube**: videos without transcripts are skipped with a warning;
   transcript chunks are time-windowed with `[{mm:ss}] {title}`
-  headings so answers can cite a moment in the video.
+  headings so answers can cite a moment in the video. `--stt` is the
+  fallback when captions lie: audio goes through faster-whisper
+  (`whisper_model`, default `large-v3`; ~27 s per 18 s clip on CPU int8,
+  use `small`/`medium` under RAM pressure) and the transcript then gets
+  the same LLM proofread pass as `ingest-video`.
 
 ## Process UI
 
 `python -m ragpipeline ui [--port 8400]` serves one vanilla-JS page over a
 FastAPI server:
 
-- **Live DAG** — every stage node lights up as its bus event fires; the
-  verify re-proof cycle is drawn as a dashed self-loop that pulses on each
-  pass. Checkpoint-skipped stages report `cached=true` instead of looking
-  idle, so "what is left" is always honest.
-- **Log pane** — pipeline and prefect log records mirrored over SSE.
+- **Live DAG** — 13 nodes mirroring `server.py`'s GRAPH: `start` carries
+  the run's params, `fetch` branches on what the source needs (audio/video
+  → speech-to-text → proofread verify; PDF book → parse → figures; web /
+  captions / files → straight to the quality gate), and the chain ends
+  `… → embed → store → ai → finish`. Off-path branches stay dimmed, a
+  stage lights only its next edge, and the verify re-proof cycle is a
+  labelled self-loop ("re-proof while fixes remain"). A legend under the
+  graph spells out each chain. Checkpoint-skipped stages report
+  `cached=true` instead of looking idle, so "what is left" is always
+  honest.
+- **Progress widget** — per-stage `% · elapsed · eta`; done rows print the
+  server-stamped real duration (`done · 35s`) plus metrics (chars, fixes,
+  hits), so a tab that reloads mid-run never reports `0s` or `NaNs`.
+- **Log pane** — pipeline and prefect log records mirrored over SSE,
+  including runs triggered from the browser (child processes stream their
+  stdout back as bus events).
 - **Trigger form** — start any fetch command from the browser; every
-  parameter picker carries its own explanation, and the store table shows
-  per-source metrics (record counts, kind histograms, fixes totals).
-- **LanceDB explorer** — click a store row for sample records; the *Ask*
-  panel shows what an LLM would actually receive: query → hybrid search →
-  formatted context.
+  parameter picker carries its own explanation. Runs execute in a child
+  process so models are reclaimed on exit and an OOM kills only the run.
+- **LanceDB explorer** — medallion frame (bronze / silver / gold layers),
+  sample records per store, and collapsible panels with the *original*
+  fetched text (`/api/store/{slug}/raw`) — pre-chunk, and for video
+  sources pre-verify.
+- **Ask panel** — query → hybrid search → formatted context, then one LLM
+  call answering in both languages (uk + en); the answer blocks render
+  under the box. The `finish` node breathes while the LLM call is in
+  flight and completes when the answer reaches the screen.
 
 Events stream over Server-Sent Events with `Last-Event-ID` resume, so a
 reloaded tab replays the ring buffer instead of missing the run.
@@ -558,7 +583,7 @@ stores where recall is already 0.875–1.0 at k=8.
 ## Tests & repo hygiene
 
 ```bash
-.venv/Scripts/python -m pytest -q           # 273 tests, no network/LLM needed
+.venv/Scripts/python -m pytest -q           # 280 tests, no network/LLM needed
 ```
 
 Tests use fake HTTP transports and fake embedders throughout — the
@@ -584,15 +609,18 @@ ragpipeline/            the ingestion package
   quality.py            language + length filters, content hash
   store.py              LanceDB schema, dedup, search, format_context, Embedder
   topics.py             topic manifests → per-source CLI args
-  fetchers/             stackexchange, youtube, url, sitemap
+  events.py             in-process event bus + ring buffer + log handler
+  server.py             FastAPI process-UI server (SSE, graph, trigger)
+  ui/index.html         the vanilla-JS operator console (single file)
+  fetchers/             stackexchange, youtube, url, sitemap, video
   stages/               parse, figures, chunk (paragraph + transcript
-                        windowing), classify
+                        windowing), classify, verify
 ragstore/               read-only consumer SDK (separate package)
 topics/                 topic manifests (rf-engineer.yaml)
 evals/                  seeded question files (3 stores)
 scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
 docs/                   design doc, plan, architecture-diagram.html
-tests/                  273 tests
+tests/                  280 tests
 docs/superpowers/       design doc + implementation plan
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```
@@ -606,3 +634,9 @@ Observed or deliberate — not bugs, but the next upgrades:
   remote embedders; a per-store dimension check is still open.)
 - **Single GPU slot** — llama-server and the embedding model contend;
   ingest and search don't run concurrently well on one card.
+- **No source-quality view yet** — "chances of bad info from a particular
+  source" (per-source trust/accuracy stats) is ledgered in `TODO.md`.
+- **Metrics are output-only** — node sub-lines show chars/fixes/hits, not
+  cost (tokens/s, embed throughput, LLM latency); also open in `TODO.md`.
+- **No entity/relation graph yet** — clickable LanceDB entities with their
+  sources is the largest open piece of work (`TODO.md`).

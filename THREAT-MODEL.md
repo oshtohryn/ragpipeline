@@ -122,6 +122,25 @@ and one tenant. Tests, scripts, docs and `data/` do not ship; `ragpipeline/` and
     Enforced: `ragpipeline/store.py` `build_embedder`.
 - sinks: store writes from external applications
 
+### S6 process UI (operator console)
+- paths: `ragpipeline/server.py`, `ragpipeline/events.py`,
+  `ragpipeline/ui/index.html`
+- reached by: P3 through a localhost browser only — no auth, single operator
+  tenant; the page never leaves the machine
+- input: trigger POSTs (command + params), ask queries, store slugs;
+  bus events fanned out over SSE
+- invariants:
+  - I9 The ring buffer is bounded (500 events) and slow subscribers drop
+    instead of blocking a run. Enforced: `ragpipeline/events.py`
+    `EventBus(capacity=500)`.
+  - I10 Triggered runs execute in a child process, so an OOM or a hung
+    model load kills only the run, never the server; network calls carry
+    explicit timeouts (`socket_timeout`, `HF_HUB_ETAG_TIMEOUT`).
+  - I11 The UI holds no LLM of its own: answers come from the operator's
+    llama-server over HTTP and degrade to context-only on outage.
+- sinks: spawned child processes, SSE streams, LanceDB reads for the store
+  explorer and ask panel
+
 ## Global invariants
 
 - G1 A row is written to the gold store only after chunking, classification and
