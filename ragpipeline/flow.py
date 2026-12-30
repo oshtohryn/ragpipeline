@@ -328,7 +328,9 @@ def run_source(documents, config: Config, data_dir: Path, slug: str,
                 emit("classify", "done", cached=True)
                 logger.info("[classify] checkpoint found, skipping")
                 return [_reconstruct(Classification, c) for c in cached]
-            figures = [f for doc in documents for f in (doc.images or [])]
+            # web/text sources carry no figures; only the PDF path
+            # extracts them (stages/figures.py)
+            figures: list[Figure] = []
             emit("classify", "running", chunks=len(chunks))
             logger.info("[classify] classifying %d chunks", len(chunks))
             cls = classify_and_rank(

@@ -12,10 +12,6 @@ CHARS_PER_TOKEN = 4
 _HEADER_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
 
 
-def _tokens(text: str) -> int:
-    return len(text) // CHARS_PER_TOKEN
-
-
 def _pack_paragraphs(paras: list[tuple[str, int, str]], book: str,
                      start_index: int = 0) -> list[Chunk]:
     """Accumulate (text, page_no, heading) paragraphs into chunks.

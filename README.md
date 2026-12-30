@@ -310,7 +310,8 @@ python -m ragpipeline ingest-youtube https://youtu.be/xxxx --stt
 # local video folder or file (speech-to-text + proofread verify pass)
 python -m ragpipeline ingest-video --path ~/videos/talks --whisper-model medium
 
-# a local .txt / .md / .html file (exempt from web quality filters)
+# a local .txt / .md / .html file (exempt from web quality filters).
+# Anything else fails fast with exit 2 — a PDF is `ingest`, not this.
 python -m ragpipeline ingest-file notes.md
 
 # process-visibility UI: live DAG, logs, analytics, run trigger
@@ -642,7 +643,7 @@ stores where recall is already 0.875–1.0 at k=8.
 ## Tests & repo hygiene
 
 ```bash
-.venv/Scripts/python -m pytest -q           # 280 tests, no network/LLM needed
+.venv/Scripts/python -m pytest -q           # 293 tests, no network/LLM needed
 ```
 
 Tests use fake HTTP transports and fake embedders throughout — the
@@ -691,7 +692,7 @@ evals/                  seeded question files (2 stores)
 scripts/                eval_retrieval.py · bench_classify.py · secret_scan.py
 docs/                   architecture-diagram.html (interactive),
                         LangChain research notes
-tests/                  280 tests (+ ragstore/tests/ collected by pytest)
+tests/                  293 tests (+ ragstore/tests/ collected by pytest)
 example/                sample book PDF for `ingest` (gitignored, 33 MB)
 ```
 

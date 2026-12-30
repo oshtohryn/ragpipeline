@@ -1,7 +1,12 @@
 """Fetchers for single web pages and local files."""
 from ragpipeline.fetchers._common import _http_client, _now
+from ragpipeline.guardrails import GuardrailError
 from ragpipeline.models import Document
 from ragpipeline.utils import slugify
+
+# local files we can actually read as text; anything else is rejected
+# before a single byte reaches the store
+TEXT_SUFFIXES = (".txt", ".md", ".html", ".htm")
 
 
 def extract_html(html: str) -> tuple[str, str]:
@@ -29,12 +34,38 @@ def extract_html(html: str) -> tuple[str, str]:
     return title, (text or "").strip()
 
 
+def _read_local_text(p):
+    """Read a local file as text, rejecting directories and binaries.
+
+    `ingest-file` is exempt from the web quality filters, so nothing
+    downstream would catch binary junk: without this, a PDF read as
+    utf-8 lands 30M chars of `%PDF-1.4` in the gold store with exit 0.
+    """
+    if p.is_dir():
+        raise GuardrailError(f"{p} is a directory — pass a single file")
+    if not p.is_file():
+        raise GuardrailError(f"not a regular file: {p}")
+    suffix = p.suffix.lower()
+    if suffix not in TEXT_SUFFIXES:
+        hint = ("PDFs go through `ragpipeline ingest <file.pdf>`"
+                if suffix == ".pdf" else
+                f"supported local types: {' '.join(TEXT_SUFFIXES)}")
+        raise GuardrailError(
+            f"{p.name}: unsupported file type {suffix or '(none)'} — {hint}")
+    raw = p.read_bytes()
+    if b"\x00" in raw[:8192]:
+        raise GuardrailError(
+            f"{p.name}: binary content, not text — check the extension "
+            f"(PDFs go through `ragpipeline ingest <file.pdf>`)")
+    return raw.decode("utf-8", errors="replace")
+
+
 def fetch_file(path) -> Document:
     """Read a local .txt/.md/.html file into a Document."""
     from pathlib import Path
 
     p = Path(path)
-    raw = p.read_text(encoding="utf-8", errors="replace")
+    raw = _read_local_text(p)
     if p.suffix.lower() in (".html", ".htm"):
         title, text = extract_html(raw)
     else:

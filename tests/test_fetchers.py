@@ -155,3 +155,76 @@ def test_fetch_youtube_stt_path():
                          stt_model="small",
                          stt=lambda url, model: [(0, "привіт")])
     assert "[00:00] привіт" in docs[0].text
+
+
+# --- fetch_file: local files must be text, or fail loudly ---------------
+
+def test_fetch_file_reads_markdown(tmp_path):
+    from ragpipeline.fetchers.url import fetch_file
+    p = tmp_path / "notes.md"
+    p.write_text("# Gain staging\n\nBudget the front end before output "
+                 "swing; every stage dominates the noise figure.",
+                 encoding="utf-8")
+    doc = fetch_file(p)
+    assert doc.title == "notes"
+    assert "front end" in doc.text
+    assert doc.url is None
+
+
+def test_fetch_file_rejects_pdf_with_pointer_to_ingest(tmp_path):
+    """A PDF read as utf-8 used to land 30M chars of %PDF bytes in the
+    store with exit 0 — ingest-file is exempt from quality filters."""
+    import pytest
+
+    from ragpipeline.fetchers.url import fetch_file
+    from ragpipeline.guardrails import GuardrailError
+    from tests.fixtures import make_pdf
+    pdf = make_pdf(tmp_path / "book.pdf",
+                   [{"text": "Skin depth matters for RF losses in every "
+                             "layout at high frequencies."}])
+    with pytest.raises(GuardrailError) as ei:
+        fetch_file(pdf)
+    assert "ingest" in str(ei.value)
+
+
+def test_fetch_file_rejects_binary_despite_text_extension(tmp_path):
+    import pytest
+
+    from ragpipeline.fetchers.url import fetch_file
+    from ragpipeline.guardrails import GuardrailError
+    p = tmp_path / "mislabelled.txt"
+    p.write_bytes(b"%PDF-1.7\x00\x01\x02 not really text at all")
+    with pytest.raises(GuardrailError) as ei:
+        fetch_file(p)
+    assert "binary" in str(ei.value)
+
+
+def test_fetch_file_rejects_directory(tmp_path):
+    import pytest
+
+    from ragpipeline.fetchers.url import fetch_file
+    from ragpipeline.guardrails import GuardrailError
+    with pytest.raises(GuardrailError) as ei:
+        fetch_file(tmp_path)
+    assert "directory" in str(ei.value)
+
+
+def test_fetch_file_rejects_unsupported_extension(tmp_path):
+    import pytest
+
+    from ragpipeline.fetchers.url import fetch_file
+    from ragpipeline.guardrails import GuardrailError
+    p = tmp_path / "sheet.xlsx"
+    p.write_bytes(b"PK\x03\x04zip")
+    with pytest.raises(GuardrailError) as ei:
+        fetch_file(p)
+    assert ".txt" in str(ei.value)  # message lists supported types
+
+
+def test_fetch_file_missing_path_raises_guardrail(tmp_path):
+    import pytest
+
+    from ragpipeline.fetchers.url import fetch_file
+    from ragpipeline.guardrails import GuardrailError
+    with pytest.raises(GuardrailError):
+        fetch_file(tmp_path / "nope.md")
